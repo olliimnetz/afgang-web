@@ -3,6 +3,12 @@
 A departure board for public transport in Denmark. It shows planned and actual
 departure times, with live delays and cancellations, for the stations you pick.
 
+- **Near me**: the next departures from all stops around you, in one list
+- **Star**: save a stop you found, with all its lines
+- **Later departures**: look ahead, or pick a date and time
+- **Walking route** to a stop, on a map
+- **Opens without a connection**, with the last known times marked as old
+
 It is a plain web page (`web/`): no server program, no account, no key. Your
 browser fetches the times itself.
 
@@ -19,14 +25,19 @@ leave the build command empty and set the build output directory to `web`.
 | `web/lang.js` | Danish and English texts |
 | `web/line-colors.js` | Colours of the train and metro lines |
 | `web/leaflet.*` | [Leaflet](https://leafletjs.com) 1.9.4, draws the map (own licence: `web/leaflet-LICENSE`) |
+| `web/sw.js` | Offline helper (service worker): keeps a copy of the page on the phone |
+| `web/manifest.webmanifest` | Name and icons for the home screen |
+| `web/*.png` | The icons |
 | `web/_headers` | Instructions for Cloudflare Pages |
 
 ## Privacy
 
-Your stations, language and background picture are saved only in your own
-browser. To fetch departures, the browser asks Transitous about your stations.
-If you tap the location button, your position, rounded to roughly 100 m, goes to
-Transitous to find stops nearby. The map pictures come from OpenStreetMap, which
+Your stations, their last known times, language and background picture are saved
+only in your own browser. To fetch departures, the browser asks Transitous about your stations.
+If you tap the location button or open "Near me" or a walking route, your position, rounded to roughly 100 m, goes to
+Transitous to find stops nearby. The same rounded position is used for "Near me" and
+for walking routes; the last metres are worked out on your phone. "Open in Google
+Maps" passes on the stop only, not your position. The map pictures come from OpenStreetMap, which
 can tell from them which area you are looking at.
 
 ## Data

@@ -9,6 +9,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#0d1014">
+<!-- icon and name for the home screen -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://api.transitous.org" crossorigin>
 <style>
   :root {
@@ -216,6 +220,42 @@
   .foot { text-align: center; font-size: .8rem; margin: 0 0 20px; }
   .foot a { color: var(--muted); }
 
+  /* bar under the station buttons: save / walking route of one station; chosen time; old data */
+  .stbar, .laterbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 10px; font-size: .85rem; color: var(--muted); }
+  .stbar[hidden], .laterbar[hidden], .stale-note[hidden] { display: none; }
+  .stbar button, .laterbar button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
+  .stbar button[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
+  .laterbar input { background: var(--panel); color: var(--text); border: 1px solid var(--amber); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 1rem; color-scheme: dark; }
+  .stale-note { background: var(--panel); border: 1px solid var(--amber); color: var(--amber); border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; font-size: .85rem; }
+  .stale .time, .stale .delay, .stale .nr-big, .stale .nr-sub * { color: var(--muted) !important; }
+  .more { flex-wrap: wrap; }
+  /* star in the search list */
+  .suggest .star { background: none; border: 0; color: var(--muted); font-size: 1.35rem; line-height: 1; padding: 6px 8px; margin: -6px -8px -6px 0; cursor: pointer; }
+  .suggest .star[aria-pressed="true"] { color: var(--amber); }
+  .suggest .main { flex: 1; min-width: 0; }
+  /* "near me": one row per line and direction */
+  .near { background: var(--panel); border-radius: 10px; overflow: hidden; }
+  .near[hidden], table[hidden] { display: none; }
+  body.has-bg .near { background: rgba(21, 26, 32, .68); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  .nr { display: grid; grid-template-columns: 54px 1fr auto; gap: 10px; align-items: center; padding: 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .nr:last-child { border-bottom: 0; }
+  .nr .badge { min-width: 0; padding: 4px; overflow-wrap: anywhere; }
+  .nr-dir { background: none; border: 0; padding: 0; color: var(--text); font: inherit; font-weight: 600; line-height: 1.2; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+  .nr-stop { color: var(--muted); font-size: .78rem; margin-top: 3px; overflow-wrap: anywhere; }
+  .nr-walk { background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--text); font: inherit; font-size: .78rem; padding: 4px 9px; margin: 5px 6px 0 0; cursor: pointer; }
+  .nr-track { font-size: .78rem; color: var(--text); white-space: nowrap; }
+  .nr-time { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .nr-big { font-size: 1.2rem; font-weight: 700; }
+  .nr-sub { font-size: .76rem; color: var(--muted); }
+  .nr-sub .delay { display: inline; font-size: inherit; }
+  .nr.cancelled .nr-dir, .nr.cancelled .nr-sub s { text-decoration: line-through; opacity: .55; }
+  .nr.cancelled .nr-big { color: var(--red); font-size: 1rem; }
+  /* walking route */
+  #w-map { height: 62vh; }
+  .w-info { font-size: 1.05rem; font-weight: 600; margin-top: 12px; }
+  #w-link { display: inline-block; text-decoration: none; }
+  #w-link[hidden] { display: none; }
+
   /* settings and station editor: full-screen sheets */
   .sheet {
     position: fixed; inset: 0; z-index: 20; overflow-y: auto; background: var(--bg);
@@ -303,10 +343,17 @@
   <div class="filters" id="filters"></div>
 </header>
 
+<div class="stbar" id="stbar" hidden></div>
+<div class="laterbar" id="laterbar" hidden>
+  <label for="l-time">Abfahrten ab</label> <input type="datetime-local" id="l-time">
+  <button id="l-now">✕ Jetzt</button>
+</div>
+<div class="stale-note" id="stale" role="status" hidden></div>
 <div class="linefilter" id="linefilter" hidden></div>
 <div class="notices" id="notices" hidden></div>
 
-<table>
+<div class="near" id="near" hidden></div>
+<table id="board">
   <colgroup><col class="c-line"><col><col class="c-arrow"><col><col class="c-dep"><col class="c-dep"></colgroup>
   <thead><tr><th>Linie</th><th>Station</th><th></th><th>Richtung</th><th class="num">Abfahrt <small>tatsächlich</small></th><th class="num">Abfahrt <small>geplant</small></th></tr></thead>
   <tbody id="rows"></tbody>
@@ -359,6 +406,15 @@
   </div>
 </div>
 
+<!-- walking route to a stop -->
+<div class="sheet" id="walk" hidden>
+  <div class="sheet-head"><button class="iconbtn" data-close aria-label="Schließen">✕</button><h2 id="w-title"></h2></div>
+  <div class="qmap" id="w-map"></div>
+  <p class="w-info" id="w-info" role="status"></p>
+  <p class="hint" id="w-hint"></p>
+  <a class="btn" id="w-link" target="_blank" rel="noopener noreferrer" hidden>In Google Maps öffnen</a>
+</div>
+
 <script src="lang.js"></script>
 <script src="line-colors.js"></script>
 <script>
@@ -391,7 +447,8 @@ const CONFIG = {
   refreshSeconds: 30,     // poll interval while the app is open
   durationMin: 90,        // look-ahead window
   pageSize: 20,           // rows shown at first / added per "Mehr anzeigen"
-  maxPerGroup: 4,         // stations per group (settings)
+  maxPerGroup: { main: 4, extra: 12 }, // stations per group; "extra" ones are only loaded when tapped
+  nearRadius: [300, 800, 2000], // "near me": metres around you; the next one is tried if too little runs
   timeZone: "Europe/Copenhagen",
   // tried in order; bvg answers in ~0.2 s, vbb often takes 1-2 s
   apis: ["https://v6.bvg.transport.rest", "https://v6.vbb.transport.rest"],
@@ -435,6 +492,12 @@ const REFRESH_MS = CONFIG.refreshSeconds * 1000;
 const PAGE = CONFIG.pageSize;
 // per station: departures, last error, time of the last successful fetch (ms)
 const state = {};
+// Later departures: fromTime is the chosen moment (ms), null = now. Their data is kept apart
+// from the live data, so going back to "now" shows the live board at once.
+let fromTime = null;
+let later = {}, laterRun = 0; // laterRun: counts the changes, so an old answer is never mixed in
+const blankState = sig => ({ items: [], warnings: new Map(), remarksAt: 0, error: null, updated: 0, sig });
+const stateOf = st => fromTime ? later[st.key] || (later[st.key] = blankState()) : state[st.key];
 let filter = "all";
 let visible = PAGE;
 let pollTimer = null;
@@ -555,6 +618,7 @@ function claimPrefetched(url) {
 const PROXY = !Native && /^https?:$/.test(location.protocol) ? location.origin + "/api" : null;
 
 async function runQuery(st, q, remarks) {
+  if (st.near) return nearDepartures(st, q);
   if (isTr(st.stopId)) return trDepartures(st, q);
   const pre = await claimPrefetched(queryUrl(st, q, CONFIG.apis[0], remarks));
   if (pre) { try { return JSON.parse(pre); } catch (e) {} }
@@ -595,7 +659,8 @@ function trPlan(st) {
 }
 function trUrls(st, q) {
   const modes = [...(q.all ? ALL_PRODUCTS : q.products)].map(p => TR_MODES[p]).filter(Boolean).sort().join(",");
-  const params = { ...(q.all ? { n: q.wide ? 200 : 60 } : { n: 10, window: CONFIG.durationMin * 60 }), mode: modes, language: LANG };
+  const params = { ...(q.all ? { n: q.wide ? 200 : 60 } : { n: 10, window: CONFIG.durationMin * 60 }), mode: modes, language: LANG,
+    ...(q.time ? { time: new Date(q.time).toISOString() } : {}) };
   return st.stopId.split("|").map(id => CONFIG.transitous + "/v5/stoptimes?" + new URLSearchParams({ stopId: id, ...params }));
 }
 function trConvert(x) {
@@ -614,7 +679,8 @@ function trConvert(x) {
   return { tripId: x.tripId, line: { name, product, operator: { name: operator } }, direction: x.headsign || "",
            directionId: x.directionId, when, plannedWhen: planned, realTime: !!x.realTime,
            delay: x.realTime && when && planned ? (Date.parse(when) - Date.parse(planned)) / 1000 : null,
-           cancelled: !!(x.cancelled || x.tripCancelled || pl.cancelled), remarks: ev ? [{ type: "hint", code: "EV" }] : [] };
+           cancelled: !!(x.cancelled || x.tripCancelled || pl.cancelled), track: pl.track || "",
+           place: { id: pl.stopId, name: pl.name || "", at: [pl.lat, pl.lon], products: trProducts(pl.modes) }, remarks: ev ? [{ type: "hint", code: "EV" }] : [] };
 }
 async function trFetch(st, q) {
   const answers = await Promise.all(trUrls(st, q).map(async url => {
@@ -638,8 +704,45 @@ async function trDepartures(st, q) {
     deps = await trFetch(st, q);
   }
   // the usual look-ahead; where little runs, the next 8 within 6 hours
-  const now = Date.now(), mine = deps.filter(d => !q.filter || q.filter.has(d.line.name));
-  return mine.filter((d, i) => { const min = (Date.parse(d.when) - now) / 60000; return min <= CONFIG.durationMin || (i < 8 && min <= 360); });
+  return lookAhead(deps.filter(d => !q.filter || q.filter.has(d.line.name)), q.time);
+}
+function lookAhead(deps, time) {
+  const start = time || Date.now();
+  return deps.filter((d, i) => { const min = (Date.parse(d.when) - start) / 60000; return min <= CONFIG.durationMin || (i < 8 && min <= 360); });
+}
+// "Near me": one request answers for all stops around the position. A bus that passes several
+// of them is listed once, at the stop nearest to you. Privacy: only the rounded position is
+// sent (see trNearby); the distances are worked out here.
+async function nearDepartures(st, q) {
+  await locateNear(st);
+  const { pos } = st;
+  for (let i = st.step || 0; ; i++) {
+    const answer = await fetchJson(CONFIG.transitous + "/v5/stoptimes?" + new URLSearchParams({
+      center: pos.lat.toFixed(3) + "," + pos.lon.toFixed(3), radius: CONFIG.nearRadius[i], n: 100, language: LANG,
+      ...(q.time ? { time: new Date(q.time).toISOString() } : {}) }));
+    const trips = new Map();
+    for (const d of (answer.stopTimes || []).map(trConvert)) {
+      if (!d.when || !/^dk-/.test(d.place.id || "")) continue; // other countries' feeds repeat Danish trains
+      d.distance = metres([pos.lat, pos.lon], d.place.at);
+      const old = trips.get(d.tripId);
+      if (!old || d.distance < old.distance) trips.set(d.tripId, d);
+    }
+    const start = (q.time || Date.now()) - 60000;
+    const deps = lookAhead([...trips.values()].filter(d => Date.parse(d.when) > start)
+      .sort((a, b) => Date.parse(a.when) - Date.parse(b.when)), q.time);
+    if (deps.length >= 3 || i === CONFIG.nearRadius.length - 1) { st.step = i; return deps; }
+  }
+}
+// Asks the phone for the position, at most once a minute.
+async function locateNear(st) {
+  if (st.pos && Date.now() - st.posAt < 60000) return;
+  const pos = await getPosition();
+  if (pos.lat == null) {
+    if (st.pos && pos.err === "timeout") return; // no fix right now: keep the last one
+    throw new Error("loc:" + (pos.err || "timeout"));
+  }
+  if (!st.pos || metres([st.pos.lat, st.pos.lon], [pos.lat, pos.lon]) > 200) st.step = 0; // moved: start with the small circle
+  st.pos = pos; st.posAt = Date.now();
 }
 // Stop IDs change now and then (some contain the year of the timetable): look the stop
 // up again by name, at the saved position, and remember the new ID.
@@ -750,11 +853,11 @@ const xy = loc => loc && loc.latitude != null ? [loc.latitude, loc.longitude] : 
 // Departures of a station; with remarks also its disruption messages (Map id -> message),
 // taken only from departures that pass the station's line/direction filter.
 async function fetchStation(st, remarks) {
-  const s = state[st.key];
+  const s = stateOf(st), time = fromTime;
   const qs = plan(st);
   const hasRail = !st.all && !isTr(st.stopId) && st.sel.some(x => RAIL_PRODUCTS.has(x.product));
   if (hasRail && (remarks || s.replActive)) qs.push(replQuery);
-  const answers = await Promise.all(qs.map(q => runQuery(st, q, remarks || q.repl)));
+  const answers = await Promise.all(qs.map(q => runQuery(st, { ...q, time }, remarks || q.repl)));
   const items = [], seen = new Set(), warnings = remarks ? new Map() : null;
   const evLines = new Map(); // replaced line -> names of the replacement lines
   const evOp = new Map();    // replaced line -> operator (for its colour)
@@ -816,6 +919,7 @@ async function fetchStation(st, remarks) {
         ts: Math.floor(ts / 1000),
         delay_min: d.delay == null ? null : Math.round(d.delay / 60),
         cancelled: !!d.cancelled,
+        ...(d.distance == null ? {} : { place: d.place, distance: d.distance, track: d.track }), // "near me" only
       });
     }
   }
@@ -860,8 +964,13 @@ const decodeHtml = t => cleanHtml(t).text.replace(/\s+/g, " ");
 const SEARCH = "__search";
 let searchStation = null; // { key: SEARCH, label, stopId, stopName, all: true } - not saved
 let lineFilter = null;    // tapped line: show only this line
-const wanted = () => filter === "all" ? MAIN : filter === SEARCH ? (searchStation ? [searchStation] : [])
+const NEAR = "__near";
+const nearStation = { key: NEAR, label: T("In der Nähe"), near: true, all: true };
+const wanted = () => filter === NEAR ? [nearStation] : filter === "all" ? MAIN : filter === SEARCH ? (searchStation ? [searchStation] : [])
   : STATIONS.filter(s => s.key === filter);
+
+// one running request per station, stop and chosen time
+const jobKey = st => [st.key, st.stopId, fromTime ? laterRun : ""].join("@");
 
 // Fetches only the stations on screen, and only if their data is older than maxAge
 // (default: the refresh interval; the 1.5 s slack keeps the 15 s timer from skipping
@@ -872,24 +981,25 @@ function load(maxAge = REFRESH_MS - 1500) {
   const ws = wanted();
   for (const st of ws) {
     const age = maxAge && isTr(st.stopId) ? Math.max(maxAge, CONFIG.transitousRefreshSeconds * 1000 - 1500) : maxAge;
-    if (inFlight.has(st.key) || Date.now() - state[st.key].updated <= age) continue;
-    const s = state[st.key];
+    const s = stateOf(st), live = !fromTime, job = jobKey(st);
+    if (inFlight.has(job) || Date.now() - s.updated <= age) continue;
     const remarks = maxAge === 0 || Date.now() - (s.remarksAt || 0) > CONFIG.remarksSeconds * 1000;
-    inFlight.set(st.key, fetchStation(st, remarks).then(res => {
+    inFlight.set(job, fetchStation(st, remarks).then(res => {
       Object.assign(s, { items: res.items, error: null, updated: Date.now() });
       if (res.warnings) Object.assign(s, { warnings: res.warnings, remarksAt: Date.now() });
+      if (live) saveLast(st, s);
     }, err => {
       s.error = String(err && err.message || err); // keep old data
     }).finally(() => {
-      inFlight.delete(st.key);
+      inFlight.delete(job);
       render();
     }));
   }
-  return Promise.allSettled(ws.map(st => inFlight.get(st.key)).filter(Boolean));
+  return Promise.allSettled(ws.map(st => inFlight.get(jobKey(st))).filter(Boolean));
 }
 
 // ---- polling only while the app is in the foreground (and no settings are open) ----
-const sheetOpen = () => !$("settings").hidden || !$("editor").hidden;
+const sheetOpen = () => !$("settings").hidden || !$("editor").hidden || !$("walk").hidden;
 function startPolling() {
   if (pollTimer || sheetOpen()) return;
   load();
@@ -900,16 +1010,19 @@ function stopPolling() {
   pollTimer = null;
 }
 document.addEventListener("visibilitychange", () => document.hidden ? stopPolling() : startPolling());
+window.addEventListener("online", () => load(0)); // connection is back
 // called by the Android activity (onResume / onPause / back button)
 window.appResumed = () => { stopPolling(); startPolling(); render(); };
 window.appPaused = stopPolling;
 // back button: closes the innermost thing first, then leaves line filter / searched station
 window.appBack = () => {
+  if (!$("walk").hidden) { closeWalk(); return true; }
   if (!$("searchbox").hidden) { closeSearch(); return true; }
   if (!$("editor").hidden) { closeEditor(); return true; }
   if (!$("settings").hidden) { closeSettings(); return true; }
   if (lineFilter) { setLineFilter(null); return true; }
-  if (filter === SEARCH) { setFilter("all"); return true; }
+  if (fromTime) { setFrom(null); return true; }
+  if (filter === SEARCH) { setFilter(searchedFrom); return true; }
   return false;
 };
 // In a browser (no Android app around it), each of these steps gets a history entry,
@@ -945,7 +1058,7 @@ const STORE_LIFTS = "abfahrt-lifts";
 let noticesOpen = false;
 function activeWarnings(lines) {
   const now = Date.now(), lifts = lsGet(STORE_LIFTS) === "1", out = new Map();
-  for (const st of wanted()) for (const w of (state[st.key].warnings || new Map()).values()) {
+  for (const st of wanted()) for (const w of (stateOf(st).warnings || new Map()).values()) {
     if ((w.from && w.from > now) || (w.until && w.until < now)) continue;
     if (w.cat === 3 && !lifts) continue;
     const shown = [...w.lines.keys()].filter(l => lines.has(l));
@@ -994,8 +1107,8 @@ function renderNotices(ws) {
 // ---- rendering ----
 function render() {
   const nowSec = Date.now() / 1000;
-  const items = wanted().flatMap(s => state[s.key].items)
-    .filter(i => i.ts > nowSec - 60) // drop departures that left more than a minute ago
+  const items = wanted().flatMap(s => stateOf(s).items)
+    .filter(i => i.ts > (fromTime ? fromTime / 1000 : nowSec) - 60) // drop departures that left more than a minute ago
     .filter(i => !lineFilter || i.line === lineFilter)
     .sort((a, b) => a.ts - b.ts || a.line.localeCompare(b.line));
   // messages for the lines on screen; their lines get a dot on the badge
@@ -1009,12 +1122,16 @@ function render() {
   const lf = $("linefilter");
   lf.hidden = !lineFilter;
   if (lineFilter) {
-    const shown = wanted().flatMap(s => state[s.key].items).find(i => i.line === lineFilter);
+    const shown = wanted().flatMap(s => stateOf(s).items).find(i => i.line === lineFilter);
     const all = el("button", "", T("✕ alle Linien"));
     all.onclick = () => setLineFilter(null);
     lf.replaceChildren(el("span", "", T("Nur")), shown ? badge(shown.line, shown.product, shown.operator) : el("b", "", lineFilter), all);
   }
 
+  const near = filter === NEAR && items.length > 0;
+  $("near").hidden = !near;
+  $("board").hidden = near;
+  renderStationBar();
   if (!items.length) {
     const tr = el("tr");
     let td;
@@ -1024,9 +1141,19 @@ function render() {
       const add = el("button", "btn primary first-add", T("+ Station hinzufügen"));
       add.onclick = () => { openSettings(); openEditor("main", null); };
       td.append(add);
-    } else if (lineFilter && wanted().every(s => state[s.key].updated)) {
+      if (canLocate) {
+        const here = el("button", "btn first-add", "◎ " + T("In der Nähe"));
+        here.onclick = () => setFilter(NEAR);
+        td.append(here);
+      }
+    } else if (filter === NEAR && /^loc:/.test(stateOf(nearStation).error || "")) { // no position
+      td = el("td", "empty", LOC_ERRORS[stateOf(nearStation).error.slice(4)] || LOC_ERRORS.timeout);
+      const again = el("button", "btn first-add", T("Nochmal versuchen"));
+      again.onclick = () => { stateOf(nearStation).error = null; render(); load(0); };
+      td.append(again);
+    } else if (lineFilter && wanted().every(s => stateOf(s).updated)) {
       td = el("td", "empty", T("Gerade keine Abfahrten der Linie {0}.", lineFilter));
-    } else if (wanted().some(s => !state[s.key].updated)) { // not fetched yet (keeps retrying)
+    } else if (wanted().some(s => !stateOf(s).updated)) { // not fetched yet (keeps retrying)
       td = el("td", "loading", T("Fetching departures"));
       td.append(el("span", "dot", "."), el("span", "dot", "."), el("span", "dot", "."));
     } else {
@@ -1035,7 +1162,8 @@ function render() {
     td.colSpan = 6; tr.append(td); rows.append(tr);
   }
 
-  items.slice(0, visible).forEach(i => {
+  const shownRows = near ? renderNear(items, nowSec) : items.length;
+  if (!near) items.slice(0, visible).forEach(i => {
     const tr = el("tr", i.cancelled ? "cancelled" : "");
     tr.dataset.line = i.line; // tap: show only this line (tap again: all lines)
 
@@ -1070,7 +1198,7 @@ function render() {
     // best one known, so it gets the bright colour; otherwise it stays grey beside the actual one
     const onlyPlanned = i.delay_min === null && !i.cancelled;
     plan.append(el("span", onlyPlanned ? "time" : "time planned", i.planned || i.time));
-    if (!i.cancelled) plan.append(el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
+    if (!i.cancelled && mins <= 180) plan.append(el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
 
     tr.append(td1, from, arrow, to, actual, plan);
     rows.append(tr);
@@ -1078,8 +1206,8 @@ function render() {
 
   const more = $("more");
   more.replaceChildren();
-  if (items.length > visible) {
-    const b = el("button", "", T("Mehr anzeigen ({0})", items.length - visible));
+  if (shownRows > visible) {
+    const b = el("button", "", T("Mehr anzeigen ({0})", shownRows - visible));
     b.onclick = () => { visible += PAGE; render(); };
     more.append(b);
   }
@@ -1092,15 +1220,140 @@ function render() {
     b.onclick = () => { visible = PAGE; render(); };
     more.append(b);
   }
+  if (wanted().length && wanted().some(s => stateOf(s).updated)) {
+    const next = el("button", "", T("Spätere Abfahrten"));
+    next.onclick = () => { setFrom(nextFrom()); window.scrollTo(0, 0); };
+    more.append(next);
+    if (!fromTime) {
+      const pick = el("button", "", "🕑 " + T("Zeit wählen"));
+      pick.onclick = () => { setFrom(Math.ceil((Date.now() + 1) / 3600000) * 3600000); window.scrollTo(0, 0); };
+      more.append(pick);
+    }
+  }
   renderStatus();
+}
+
+// "Near me": one row per line and direction with its next departure, and the one after that.
+// Returns the number of rows there are (for "Mehr anzeigen").
+function renderNear(items, nowSec) {
+  const rows = new Map();
+  for (const i of items) {
+    const key = i.line + "|" + i.direction;
+    if (rows.has(key)) rows.get(key).push(i); else rows.set(key, [i]);
+  }
+  $("near").replaceChildren(...[...rows.values()].slice(0, visible).map(([i, next]) => {
+    const row = el("div", "nr" + (i.cancelled ? " cancelled" : ""));
+    const stop = { id: i.place.id, name: i.place.name, at: i.place.at, products: i.place.products };
+    row.onclick = () => showStop(stop); // all departures of that stop
+
+    const mid = el("div");
+    mid.append(el("button", "nr-dir", i.direction), el("div", "nr-stop", i.place.name));
+    const walk = el("button", "nr-walk", "🚶 " + distText(i.distance));
+    walk.setAttribute("aria-label", T("Fußweg zu {0}", i.place.name) + ", " + distText(i.distance));
+    walk.onclick = ev => { ev.stopPropagation(); openWalk(stop); };
+    mid.append(walk);
+    if (i.track) mid.append(el("span", "nr-track", T("Gleis {0}", i.track)));
+
+    const mins = Math.max(0, Math.round((i.ts - nowSec) / 60));
+    const time = el("div", "nr-time"), sub = el("div", "nr-sub");
+    time.append(el("div", "nr-big", i.cancelled ? T("entf.") : mins > 180 ? i.time : mins ? mins + " min" : T("jetzt")), sub);
+    if (i.cancelled) sub.append(el("s", "", i.planned || i.time));
+    else if (i.delay_min === null) sub.append(i.time + " " + T("geplant")); // no live data
+    else {
+      if (i.delay_min) sub.append(el("s", "", i.planned), " ");
+      sub.append(i.time + " ", el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
+        i.delay_min === 0 ? T("pünktlich") : (i.delay_min > 0 ? "+" : "−") + Math.abs(i.delay_min)));
+    }
+    if (next) time.append(el("div", "nr-sub", T("dann {0}", next.time)));
+    row.append(badge(i.line, i.product, i.operator), mid, time);
+    return row;
+  }));
+  return rows.size;
+}
+
+// Buttons for the one station on screen: save it (searched stops) and the way there.
+function renderStationBar() {
+  const bar = $("stbar"), st = filter === SEARCH ? searchStation : STATIONS.find(s => s.key === filter);
+  const buttons = [];
+  if (st && filter === SEARCH) {
+    const saved = !!savedStop(st.stopId);
+    const b = el("button", "", saved ? "★ " + T("Gespeichert") : "☆ " + T("Speichern"));
+    b.setAttribute("aria-pressed", saved);
+    b.onclick = () => { toggleSaved({ id: st.stopId, name: st.stopName, at: st.at }); render(); };
+    buttons.push(b);
+  }
+  if (st && st.at && canLocate) {
+    const b = el("button", "", "🚶 " + T("Fußweg"));
+    b.onclick = () => openWalk({ name: st.stopName, at: st.at });
+    buttons.push(b);
+  }
+  bar.hidden = !buttons.length;
+  bar.replaceChildren(...buttons);
+}
+
+// ---- later departures ----
+// The time field shows Danish time, whatever the phone's own time zone is.
+const cphFmt = new Intl.DateTimeFormat("sv-SE", { timeZone: CONFIG.timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const toField = ms => cphFmt.format(ms).replace(" ", "T"); // "2027-01-02T07:00"
+function fromField(text) {
+  const asUtc = Date.parse(text + "Z");
+  if (isNaN(asUtc)) return null;
+  const offset = ms => Date.parse(toField(ms) + "Z") - Math.floor(ms / 60000) * 60000;
+  return asUtc - offset(asUtc - offset(asUtc)); // twice: right also around the change to summer time
+}
+function setFrom(ms, quiet) {
+  if (ms && !fromTime) pushBack();
+  else if (!ms && fromTime) popBack();
+  fromTime = ms; later = {}; laterRun++; visible = PAGE;
+  $("laterbar").hidden = !ms;
+  if (ms) $("l-time").value = toField(ms);
+  if (!quiet) { render(); load(REFRESH_MS); }
+}
+// Where the next page starts: after the usual look-ahead, or earlier where so much runs
+// that the answer was full before that.
+function nextFrom() {
+  const end = (fromTime || Date.now()) + CONFIG.durationMin * 60000;
+  const full = wanted().map(s => stateOf(s).items).filter(l => l.length >= 30).map(l => Math.max(...l.map(i => i.ts)) * 1000);
+  return Math.max(Math.min(end, ...full), (fromTime || Date.now()) + 60000);
+}
+$("l-time").onchange = () => { const ms = fromField($("l-time").value); if (ms) setFrom(ms); };
+$("l-now").onclick = () => setFrom(null);
+
+// ---- last known times (shown when the app starts without a connection) ----
+// Saved on this phone only, for the saved stations.
+const STORE_LAST = "abfahrt-last";
+let last = (() => { try { return JSON.parse(lsGet(STORE_LAST)) || {}; } catch (e) { return {}; } })();
+function saveLast(st, s) {
+  if (!STATIONS.some(x => x.key === st.key)) return;
+  const items = s.items.slice(0, 60).map(i => ({ ...i, colors: trColors.get(i.operator + "|" + i.line) }));
+  last[st.key] = { sig: s.sig, updated: s.updated, items };
+  lsSet(STORE_LAST, JSON.stringify(last));
+}
+function restoreLast(key, sig) {
+  const s = blankState(sig), old = last[key];
+  if (old && old.sig === sig && Array.isArray(old.items)) {
+    for (const i of old.items) if (i.colors) trColors.set(i.operator + "|" + i.line, i.colors);
+    Object.assign(s, { items: old.items, updated: old.updated });
+  }
+  return s;
+}
+// A clear note when the times on screen are more than two minutes old.
+function renderStale(ws) {
+  const old = fromTime ? [] : ws.filter(w => w.updated && w.items.length && Date.now() - w.updated > 120000);
+  const note = $("stale"), since = old.length ? Math.min(...old.map(w => w.updated)) : 0;
+  document.body.classList.toggle("stale", !!old.length);
+  note.hidden = !old.length;
+  const text = old.length ? T("⚠ Keine aktuellen Daten. Stand: {0}", (Date.now() - since > 43200000 ? untilFmt.format(since) + " " : "") + hmFmt.format(since)) : "";
+  if (note.textContent !== text) note.textContent = text;
 }
 
 function renderStatus() {
   const s = $("status");
-  const ws = wanted().map(st => ({ st, ...state[st.key] }));
+  const ws = wanted().map(st => ({ st, ...stateOf(st) }));
   const errs = ws.filter(w => w.error).map(w => w.st.label);
   const oldest = Math.min(...ws.map(w => w.updated));
-  if (!ws.length) {
+  renderStale(ws);
+  if (!ws.length || ws.some(w => /^loc:/.test(w.error || ""))) { // (a missing position is explained in the list)
     s.className = ""; s.textContent = "";
   } else if (errs.length === ws.length) {
     s.className = "err"; s.textContent = T("Keine Verbindung – wiederhole …");
@@ -1108,7 +1361,8 @@ function renderStatus() {
     s.className = "err"; s.textContent = T("Daten evtl. veraltet ({0}) – wiederhole …", errs.join(", "));
   } else {
     s.className = "";
-    s.textContent = oldest ? T("Aktualisiert vor {0} s", Math.round((Date.now() - oldest) / 1000)) : T("Lade …");
+    s.textContent = !oldest ? T("Lade …") : Date.now() - oldest > 120000 ? T("Aktualisiert um {0}", hmFmt.format(oldest))
+      : T("Aktualisiert vor {0} s", Math.round((Date.now() - oldest) / 1000));
   }
 }
 
@@ -1117,7 +1371,7 @@ const filters = $("filters");
 function renderFilters() {
   filters.replaceChildren();
   const extra = STATIONS.filter(s => s.extra);
-  [{ key: "all", label: T("Alle") }, ...MAIN, ...(extra.length ? [null] : []), ...extra].forEach(s => {
+  [{ key: "all", label: T("Alle") }, ...(canLocate ? [{ key: NEAR, label: "◎ " + T("In der Nähe") }] : []), ...MAIN, ...(extra.length ? [null] : []), ...extra].forEach(s => {
     if (!s) { filters.append(el("span", "break")); return; } // on-demand stations go on a new line
     const b = el("button", s.extra ? "extra" : "", s.label);
     b.dataset.f = s.key;
@@ -1126,7 +1380,7 @@ function renderFilters() {
   });
   if (filter === SEARCH && searchStation) { // searched station: temporary chip, tap to close
     const b = el("button", "temp", "🔍 " + searchStation.label + "  ✕");
-    b.dataset.f = "all";
+    b.dataset.f = searchedFrom; // back to "near me" if the stop was opened there
     b.setAttribute("aria-pressed", "true");
     b.setAttribute("aria-label", T("{0} schließen", searchStation.label));
     filters.append(b);
@@ -1135,6 +1389,7 @@ function renderFilters() {
 function setFilter(f) {
   const wasSearch = filter === SEARCH;
   if (f !== filter && lineFilter) setLineFilter(null, true);
+  if (f !== filter && fromTime) setFrom(null, true);
   filter = f; visible = PAGE;
   if (wasSearch && f !== SEARCH) popBack();
   renderFilters();
@@ -1155,14 +1410,16 @@ function setLineFilter(line, quiet) {
 
 // (Re)builds everything that depends on the station list.
 function applyStations() {
+  if (!state[NEAR]) state[NEAR] = blankState();
   MAIN = groups.main.map(s => ({ ...s, extra: false }));
   STATIONS = [...MAIN, ...groups.extra.map(s => ({ ...s, extra: true }))];
   for (const st of STATIONS) {
-    const sig = JSON.stringify([st.stopId, st.sel]);
-    if (!state[st.key] || state[st.key].sig !== sig) state[st.key] = { items: [], warnings: new Map(), remarksAt: 0, error: null, updated: 0, sig };
+    const sig = JSON.stringify([st.stopId, st.sel, !!st.all]);
+    if (!state[st.key] || state[st.key].sig !== sig) state[st.key] = restoreLast(st.key, sig);
     else state[st.key].items.forEach(i => { i.station = st.label; });
   }
-  for (const k of Object.keys(state)) if (k !== SEARCH && !STATIONS.some(s => s.key === k)) delete state[k];
+  for (const k of Object.keys(state)) if (k !== SEARCH && k !== NEAR && !STATIONS.some(s => s.key === k)) delete state[k];
+  for (const k of Object.keys(last)) if (!STATIONS.some(s => s.key === k)) { delete last[k]; lsSet(STORE_LAST, JSON.stringify(last)); }
   if (filter !== "all" && !state[filter]) filter = "all";
   renderFilters();
   // the app fetches these right at the next start, before this page has loaded
@@ -1294,6 +1551,7 @@ document.querySelectorAll("#settings [data-close]").forEach(b => b.onclick = clo
 
 // "S45, S46, S8 → über Schöneweide · U7" (lines with the same directions are grouped)
 function selSummary(st) {
+  if (st.all) return T("alle Linien");
   const byDir = new Map();
   for (const s of st.sel) {
     const dir = s.dirs ? " → " + s.dirs.map(d => d.dests[0] ? shortName(d.dests[0]) : T("über {0}", shortName(d.name))).join(", ") : "";
@@ -1321,7 +1579,7 @@ function renderGroups() {
         btn("↓", T("Nach unten"), () => { list.splice(i + 1, 0, list.splice(i, 1)[0]); saveStations(); renderGroups(); }, i === list.length - 1),
         btn("⇅", g === "main" ? T("Auf Abruf verschieben") : T("Unter „Alle“ verschieben"),
             () => { groups[other].push(list.splice(i, 1)[0]); saveStations(); renderGroups(); },
-            groups[other].length >= CONFIG.maxPerGroup),
+            groups[other].length >= CONFIG.maxPerGroup[other]),
         btn("✎", T("Bearbeiten"), () => openEditor(g, i)),
         btn("🗑", T("Löschen"), () => {
           if (!confirm(T("„{0}“ löschen?", st.label))) return;
@@ -1329,12 +1587,12 @@ function renderGroups() {
         }));
       box.append(row);
     });
-    if (list.length < CONFIG.maxPerGroup) {
+    if (list.length < CONFIG.maxPerGroup[g]) {
       const add = el("button", "st-add", T("+ Station hinzufügen"));
       add.onclick = () => openEditor(g, null);
       box.append(add);
     } else {
-      box.append(el("div", "st-empty", T("Maximal {0} Stationen.", CONFIG.maxPerGroup)));
+      box.append(el("div", "st-empty", T("Maximal {0} Stationen.", CONFIG.maxPerGroup[g])));
     }
   }
 }
@@ -1349,7 +1607,7 @@ let ed = null; // { group, index, draft, lines, auto label?, search seq }
 function openEditor(group, index) {
   const st = index === null ? null : groups[group][index];
   ed = { group, index, stopId: st ? st.stopId : null, stopName: st ? st.stopName : "", at: st ? st.at : undefined,
-         keep: st ? st.sel : [], lines: null, autoLabel: !st, seq: 0, discoverSeq: 0 };
+         keep: st ? st.sel : [], all: !!(st && st.all), lines: null, autoLabel: !st, seq: 0, discoverSeq: 0 };
   $("ed-title").textContent = st ? T("Station bearbeiten") : T("Station hinzufügen");
   $("ed-search").value = st ? shortName(st.stopName) : "";
   $("ed-label").value = st ? st.label : "";
@@ -1408,17 +1666,47 @@ function renderRegions() { // the area buttons in the search and in the station 
   }
 }
 renderRegions();
+const distText = m => m < 1000 ? m + " m" : (m / 1000).toLocaleString(LANG, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " km";
 function stopItem(loc, onPick, recent) {
   const li = el("li");
-  const name = el("span", "");
+  const name = el("span", "main");
   if (recent) name.append(el("span", "recent", "🕘"));
   name.append(loc.name);
-  if (loc.distance != null) name.append(el("span", "dist", loc.distance < 1000 ? loc.distance + " m"
-    : (loc.distance / 1000).toLocaleString(LANG, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " km"));
+  if (loc.distance != null) name.append(el("span", "dist", distText(loc.distance)));
   const prods = Object.entries(loc.products || {}).filter(([, v]) => v).map(([k]) => PRODUCT_SHORT[k] || k).join(", ");
   li.append(name, el("span", "prods", prods));
   li.onclick = async () => onPick(await trGather(loc));
+  if (onPick === showStop) { // search list: a star saves the stop right here
+    const star = el("button", "star");
+    const draw = () => {
+      const saved = !!savedStop(loc.id);
+      star.textContent = saved ? "★" : "☆";
+      star.setAttribute("aria-pressed", saved);
+      star.setAttribute("aria-label", T("{0} speichern", loc.name));
+    };
+    star.onclick = async ev => { ev.stopPropagation(); star.disabled = true; toggleSaved(savedStop(loc.id) ? loc : await trGather(loc)); star.disabled = false; draw(); };
+    draw();
+    li.append(star);
+  }
   return li;
+}
+// ---- star: save a stop with all its lines ----
+// It becomes a button in the second row (loaded only when tapped), so the "Alle" board stays
+// as it was. Lines and directions can still be chosen in the settings.
+const firstId = id => (id || "").split("|")[0];
+const savedStop = id => [...groups.main, ...groups.extra].find(s => firstId(s.stopId) === firstId(id));
+function toggleSaved(loc) {
+  const old = savedStop(loc.id);
+  if (old) {
+    // one tap undoes the star; a station with lines picked by hand is only deleted after asking
+    if (!old.all && !confirm(T("„{0}“ löschen?", old.label))) return;
+    for (const g of ["main", "extra"]) groups[g] = groups[g].filter(s => s !== old);
+  } else {
+    if (groups.extra.length >= CONFIG.maxPerGroup.extra) { alert(T("Maximal {0} Stationen.", CONFIG.maxPerGroup.extra)); return; }
+    groups.extra.push({ key: "s" + Date.now().toString(36), label: shortName(loc.name).slice(0, 18).trim(), stopId: loc.id, stopName: loc.name,
+                        sel: [], all: true, ...(loc.at ? { at: loc.at } : {}) });
+  }
+  saveStations();
 }
 async function search(text) {
   if (!ed) return;
@@ -1438,6 +1726,7 @@ function pickStop(loc) {
   ed.stopName = loc.name;
   ed.at = loc.at;
   ed.keep = [];
+  ed.all = false;
   $("ed-search").value = shortName(loc.name);
   $("ed-suggest").replaceChildren();
   if (ed.autoLabel || !$("ed-label").value.trim()) { $("ed-label").value = shortName(loc.name).slice(0, 18); ed.autoLabel = true; }
@@ -1558,7 +1847,7 @@ function renderLines() {
       for (const d of L.dirs) {
         const row = el("label", "chk");
         const c = el("input"); c.type = "checkbox";
-        c.checked = !!k && (!k.dirs || k.dirs.some(x => (x.via && x.via === d.via) || (!x.via && x.dests.some(z => d.dests.includes(z)))));
+        c.checked = ed.all || !!k && (!k.dirs || k.dirs.some(x => (x.via && x.via === d.via) || (!x.via && x.dests.some(z => d.dests.includes(z)))));
         const t = el("span", "dir-text", "→ " + d.dests.join(" / "));
         if (d.name) t.append(el("small", "", T("nächster Halt: {0}", shortName(d.name))));
         row.append(c, t);
@@ -1573,7 +1862,7 @@ function renderLines() {
       lc.checked = boxes.length ? n > 0 : lc.checked;
       lc.indeterminate = n > 0 && n < boxes.length;
     };
-    lc.checked = !!k;
+    lc.checked = ed.all || !!k;
     sync();
     lc.onchange = () => { boxes.forEach(b => b.c.checked = lc.checked); sync(); };
     L.ui = { lc, boxes };
@@ -1586,19 +1875,22 @@ $("ed-save").onclick = () => {
   if (!ed || !ed.stopId) { err.textContent = T("Bitte zuerst eine Haltestelle auswählen."); return; }
   if (!ed.lines) { err.textContent = T("Linien werden noch geladen …"); return; }
   const sel = [];
-  for (const L of ed.lines) {
+  // saved with the star (all lines) and nothing unticked: stays "all lines", also new ones
+  const all = ed.all && ed.lines.every(({ ui }) => ui.boxes.length ? ui.boxes.every(b => b.c.checked) : ui.lc.checked);
+  if (!all) for (const L of ed.lines) {
     const { lc, boxes } = L.ui;
     const on = boxes.filter(b => b.c.checked);
     if (boxes.length ? !on.length : !lc.checked) continue;
     sel.push({ line: L.name, product: L.product,
                dirs: on.length === boxes.length ? null : on.map(b => ({ via: b.d.via, name: b.d.name, dests: b.d.dests })) });
   }
-  if (!sel.length) { err.textContent = T("Bitte mindestens eine Linie auswählen."); return; }
+  if (!sel.length && !all) { err.textContent = T("Bitte mindestens eine Linie auswählen."); return; }
   const label = $("ed-label").value.trim() || shortName(ed.stopName);
   const list = groups[ed.group];
   const old = ed.index === null ? null : list[ed.index];
   const st = { key: old ? old.key : "s" + Date.now().toString(36), label, stopId: ed.stopId, stopName: ed.stopName, sel };
   if (ed.at) st.at = ed.at;
+  if (all) st.all = true;
   if (old) list[ed.index] = st; else list.push(st);
   saveStations();
   closeEditor();
@@ -1725,18 +2017,20 @@ function loadMapLib() {
     .then(() => { if (!window.L) throw new Error("no map"); })
     .catch(e => { mapLib = null; throw e; });
 }
+function makeMap(id) {
+  const m = L.map(id, { zoomControl: false });
+  m.attributionControl.setPrefix(false);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+  }).addTo(m);
+  return m;
+}
 async function showMap(pos, seq) {
   try { await loadMapLib(); } catch (e) { return false; }
   if (seq !== qSeq || $("searchbox").hidden) return false;
   $("q-map").hidden = false;
-  if (!map) {
-    map = L.map("q-map", { zoomControl: false });
-    map.attributionControl.setPrefix(false);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-    }).addTo(map);
-  }
+  if (!map) map = makeMap("q-map");
   map.invalidateSize();
   if (mapLayer) mapLayer.remove();
   mapLayer = L.layerGroup().addTo(map);
@@ -1760,21 +2054,146 @@ function mapStops(pos, stops) {
   });
   if (pts.length > 1) map.fitBounds(pts, { padding: [24, 24], maxZoom: 17 });
 }
+let searchedFrom = "all"; // the view to go back to
 function showStop(loc) {
+  if (filter !== SEARCH) searchedFrom = filter === NEAR ? NEAR : "all";
   lsSet(STORE_RECENT, JSON.stringify([{ id: loc.id, name: loc.name, products: loc.products || {}, ...(loc.at ? { at: loc.at } : {}) },
                                       ...recentStops().filter(r => r.id.split("|")[0] !== loc.id.split("|")[0])].slice(0, 10)));
-  closeSearch(filter !== SEARCH); // the search field's back entry now belongs to the searched station
+  if ($("searchbox").hidden) { if (filter !== SEARCH) pushBack(); } // opened from the "near me" list
+  else closeSearch(filter !== SEARCH); // the search field's back entry now belongs to the searched station
   if (!searchStation || searchStation.stopId !== loc.id) {
     searchStation = { key: SEARCH, label: shortName(loc.name), stopId: loc.id, stopName: loc.name, at: loc.at, all: true };
-    state[SEARCH] = { items: [], warnings: new Map(), remarksAt: 0, error: null, updated: 0 };
+    state[SEARCH] = blankState();
   }
   if (lineFilter) setLineFilter(null, true);
+  if (fromTime) setFrom(null, true);
   filter = SEARCH; visible = PAGE;
   renderFilters();
   render();
   window.scrollTo(0, 0);
   load(REFRESH_MS);
 }
+
+// ---- walking route ----
+// Transitous works out the way from your rounded position (roughly 100 m, as everywhere in this
+// app). The exact position stays on the phone: here the route is cut at the point nearest to you
+// and joined to you with a dotted line. While the map is open it follows you as you walk.
+const WALK_MAX = 4000; // metres; farther away no route is asked for
+let wMap = null, wLayer = null, wWatch = null, wSeq = 0, walk = null; // walk: { stop, pos, route, speed, askedAt }
+function decodeLine(text, precision) { // the usual "encoded polyline" format -> [[lat, lon], ...]
+  const out = [], f = 10 ** precision;
+  let i = 0, lat = 0, lon = 0;
+  const num = () => {
+    let b, shift = 0, v = 0;
+    do { b = text.charCodeAt(i++) - 63; v += (b & 31) * 2 ** shift; shift += 5; } while (b >= 32);
+    return v % 2 ? -(v + 1) / 2 : v / 2;
+  };
+  while (i < text.length) { lat += num(); lon += num(); out.push([lat / f, lon / f]); }
+  return out;
+}
+function cutRoute(route, me) { // the part of the route still ahead, from the point nearest to you
+  let best = { d: Infinity };
+  const k = Math.cos(me[0] * Math.PI / 180);
+  for (let i = 0; i + 1 < route.length; i++) {
+    const [a, b] = [route[i], route[i + 1]];
+    const dx = (b[1] - a[1]) * k, dy = b[0] - a[0], len = dx * dx + dy * dy;
+    const t = len ? Math.max(0, Math.min(1, ((me[1] - a[1]) * k * dx + (me[0] - a[0]) * dy) / len)) : 0;
+    const p = [a[0] + t * dy, a[1] + t * (b[1] - a[1])], d = metres(me, p);
+    if (d < best.d) best = { d, i, p };
+  }
+  return best.p ? { gap: best.d, line: [best.p, ...route.slice(best.i + 1)] } : { gap: 0, line: [] };
+}
+async function askRoute() {
+  const w = walk, seq = wSeq;
+  w.askedAt = Date.now();
+  const res = await fetchJson(CONFIG.transitous + "/v5/plan?" + new URLSearchParams({
+    fromPlace: w.pos.lat.toFixed(3) + "," + w.pos.lon.toFixed(3), toPlace: w.stop.at.map(x => x.toFixed(5)).join(","),
+    directModes: "WALK", transitModes: "", maxDirectTime: 5400, language: LANG }));
+  if (seq !== wSeq) return;
+  const leg = ((res.direct || [])[0] || { legs: [] }).legs[0];
+  if (!leg) { w.route = null; return; }
+  w.route = decodeLine(leg.legGeometry.points, leg.legGeometry.precision || 6);
+  w.speed = leg.distance && leg.duration ? leg.distance / leg.duration : 1.2; // metres per second
+}
+function drawWalk(fit) {
+  const w = walk, me = [w.pos.lat, w.pos.lon];
+  const cut = w.route ? cutRoute(w.route, me) : null;
+  if (cut && cut.line.length) {
+    let m = cut.gap;
+    cut.line.forEach((p, i) => { if (i) m += Math.hypot((p[0] - cut.line[i - 1][0]) * 111320, (p[1] - cut.line[i - 1][1]) * 111320 * Math.cos(p[0] * Math.PI / 180)); });
+    $("w-info").textContent = "🚶 " + T("{0} min · {1}", Math.max(1, Math.ceil(m / w.speed / 60)), distText(Math.round(m / 10) * 10));
+  }
+  if (!wMap) return;
+  if (wLayer) wLayer.remove();
+  wLayer = L.layerGroup().addTo(wMap);
+  const line = cut ? cut.line : [];
+  if (line.length) {
+    L.polyline(line, { color: "#000", weight: 9, opacity: .6, interactive: false }).addTo(wLayer);
+    L.polyline(line, { color: "#ffb400", weight: 5, interactive: false }).addTo(wLayer);
+  }
+  L.polyline([me, line[0] || w.stop.at], { color: "#3d8bff", weight: 4, dashArray: "1 8", interactive: false }).addTo(wLayer);
+  L.circleMarker(w.stop.at, { radius: 8, color: "#000", weight: 2, fillColor: "#ffb400", fillOpacity: 1, interactive: false }).addTo(wLayer);
+  L.circleMarker(me, { radius: 7, color: "#fff", weight: 2, fillColor: "#3d8bff", fillOpacity: 1, interactive: false }).addTo(wLayer);
+  if (fit) wMap.fitBounds([me, w.stop.at, ...line], { padding: [30, 30], maxZoom: 18 });
+}
+async function openWalk(stop) {
+  pushBack();
+  stopPolling();
+  const seq = ++wSeq, info = $("w-info");
+  walk = { stop, pos: null, route: null, speed: 1.2, askedAt: 0 };
+  $("w-title").textContent = T("Fußweg zu {0}", shortName(stop.name));
+  info.textContent = T("📍 Standort wird bestimmt…");
+  $("w-hint").textContent = "";
+  $("w-link").hidden = true;
+  $("w-map").hidden = true;
+  $("walk").hidden = false;
+  $("walk").scrollTop = 0;
+  const pos = await getPosition();
+  if (seq !== wSeq) return;
+  // the map app gets only the stop, never your position
+  $("w-link").href = "https://www.google.com/maps/dir/?" + new URLSearchParams({ api: 1, destination: stop.at.map(x => x.toFixed(5)).join(","), travelmode: "walking" });
+  $("w-link").hidden = false;
+  if (pos.lat == null) { info.textContent = LOC_ERRORS[pos.err] || LOC_ERRORS.timeout; return; }
+  walk.pos = pos;
+  info.textContent = T("Fußweg wird gesucht…");
+  const far = metres([pos.lat, pos.lon], stop.at);
+  const mapReady = loadMapLib().then(() => {
+    if (seq !== wSeq) return;
+    $("w-map").hidden = false;
+    if (!wMap) wMap = makeMap("w-map");
+    wMap.invalidateSize();
+    drawWalk(true);
+  }).catch(() => {}); // without the map: time and distance only
+  if (far > WALK_MAX) { info.textContent = T("Zu weit zum Gehen: {0} Luftlinie.", distText(far)); return; }
+  let failed = false;
+  try { await askRoute(); } catch (e) { failed = true; }
+  await mapReady;
+  if (seq !== wSeq) return;
+  drawWalk(true);
+  if (!walk.route) info.textContent = (failed ? T("Fußweg konnte nicht geladen werden.") : T("Kein Fußweg gefunden.")) + " " + T("{0} Luftlinie.", distText(far));
+  else $("w-hint").textContent = T("Die gepunktete Linie führt von dir zum Weg.");
+  if (!Native && walk.route) wWatch = navigator.geolocation.watchPosition(p => {
+    if (seq !== wSeq) return;
+    walk.pos = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+    drawWalk(false);
+    // well off the route: ask again, at most every 30 seconds
+    if (cutRoute(walk.route, [walk.pos.lat, walk.pos.lon]).gap > 150 && Date.now() - walk.askedAt > 30000)
+      askRoute().then(() => { if (seq === wSeq && walk.route) drawWalk(false); }, () => {});
+  }, () => {}, { enableHighAccuracy: true, maximumAge: 5000 });
+}
+function closeWalk() {
+  popBack();
+  wSeq++;
+  if (wWatch !== null) { navigator.geolocation.clearWatch(wWatch); wWatch = null; } // stop following
+  $("walk").hidden = true;
+  startPolling();
+  render();
+}
+$("walk").querySelector("[data-close]").onclick = closeWalk;
+
+// ---- start without a connection ----
+// sw.js keeps a copy of the page on the phone. Only on https (not on the Pi's http page).
+if (!Native && "serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 applyStations();
 render();
