@@ -1064,7 +1064,10 @@ function render() {
     // planned departure, with the minutes left until the bus or train really leaves below it
     const mins = Math.round((i.ts - nowSec) / 60);
     const plan = el("td", "num");
-    plan.append(el("span", "time planned", i.planned || i.time));
+    // no live data ("–" in the actual column, e.g. S-trains and metro): the planned time is the
+    // best one known, so it gets the bright colour; otherwise it stays grey beside the actual one
+    const onlyPlanned = i.delay_min === null && !i.cancelled;
+    plan.append(el("span", onlyPlanned ? "time" : "time planned", i.planned || i.time));
     if (!i.cancelled) plan.append(el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
 
     tr.append(td1, from, arrow, to, actual, plan);
