@@ -1,0 +1,48 @@
+# Afgang
+
+A departure board for public transport in Denmark. It shows planned and actual
+departure times, with live delays and cancellations, for the stations you pick.
+
+It is a plain web page (`web/`): no server program, no account, no key. Your
+browser fetches the times itself.
+
+## Put it online
+
+Any host for static files works. On Cloudflare Pages, connect this repository,
+leave the build command empty and set the build output directory to `web`.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `web/index.html` | The page: layout, styling and program |
+| `web/lang.js` | Danish and English texts |
+| `web/line-colors.js` | Colours of the train and metro lines |
+| `web/leaflet.*` | [Leaflet](https://leafletjs.com) 1.9.4, draws the map (own licence: `web/leaflet-LICENSE`) |
+| `web/_headers` | Instructions for Cloudflare Pages |
+
+## Privacy
+
+Your stations, language and background picture are saved only in your own
+browser. To fetch departures, the browser asks Transitous about your stations.
+If you tap the location button, your position goes to Transitous to find stops
+nearby, and the map pictures come from OpenStreetMap.
+
+## Data
+
+[Rejseplanen](https://www.rejseplanen.dk), through
+[Transitous](https://transitous.org/sources/), and
+© [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
+Transitous is run by volunteers and for non-commercial use only; see its
+[usage rules](https://transitous.org/api/). The map follows the
+[OpenStreetMap tile rules](https://operations.osmfoundation.org/policies/tiles/).
+
+## Contact
+
+Questions or problems: open an
+[issue](https://github.com/olliimnetz/afgang-web/issues). Issues are public, so
+please leave out personal details.
+
+## Licence
+
+[MIT](LICENSE). Leaflet has its own licence, see `web/leaflet-LICENSE`.

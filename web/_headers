@@ -1,0 +1,8 @@
+# Read by Cloudflare Pages: extra instructions it sends along with every file.
+/*
+  # Ask search engines not to list the page (anyone with the link can still open it)
+  X-Robots-Tag: noindex
+  # Tell Transitous and OpenStreetMap which site is asking (their rules want this),
+  # but only the site's address, nothing more
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff

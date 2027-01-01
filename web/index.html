@@ -1,0 +1,1781 @@
+<!doctype html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Afgang</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d1014">
+<link rel="preconnect" href="https://api.transitous.org" crossorigin>
+<style>
+  :root {
+    --bg: #0d1014;
+    --panel: #151a20;
+    --line: #232a33;
+    --text: #e9edf1;
+    --muted: #8a95a3;
+    --amber: #ffb400;
+    --red: #ff5a5f;
+    --green: #3ddc84;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); overscroll-behavior-y: none; }
+  /* pull-to-refresh circle */
+  #ptr {
+    position: fixed; top: 0; left: 50%; z-index: 10; width: 40px; height: 40px; padding: 8px;
+    border-radius: 50%; background: var(--panel); border: 1px solid var(--line);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, .5); transform: translate(-50%, -50px); opacity: 0; pointer-events: none;
+  }
+  #ptr svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+  #ptr .arc { fill: none; stroke: var(--muted); stroke-width: 3; stroke-linecap: round;
+              stroke-dasharray: 56.55; stroke-dashoffset: 56.55; }
+  #ptr.ready .arc, #ptr.spin .arc { stroke: var(--amber); }
+  #ptr.back { transition: transform .25s, opacity .25s; }
+  #ptr.spin { opacity: 1; transition: transform .2s; }
+  #ptr.spin svg { animation: ptrspin .8s linear infinite; }
+  @keyframes ptrspin { to { transform: rotate(270deg); } }
+  body { margin: 0; background: transparent; color: var(--text); }
+  body {
+    font-family: "Bahnschrift", "Futura", "Futura PT", system-ui, -apple-system, Roboto, sans-serif;
+    padding: 12px; max-width: 900px; margin: 0 auto;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .clock { text-align: center; font-size: 3rem; font-weight: 700; letter-spacing: .04em; font-variant-numeric: tabular-nums; padding: 10px 0 6px; }
+  header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px; }
+  .filters button {
+    background: var(--panel); color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 9px; font: inherit; font-size: .85rem; cursor: pointer;
+  }
+  .filters button[aria-pressed="true"] { color: var(--text); border-color: var(--amber); }
+  .filters .break { flex-basis: 100%; height: 0; }
+  .filters button.extra { border-style: dashed; }
+  .loading { text-align: center; color: var(--muted); padding: 28px 10px; }
+  .loading .dot { animation: dot 1.2s infinite; opacity: .15; }
+  .loading .dot:nth-child(2) { animation-delay: .2s; }
+  .loading .dot:nth-child(3) { animation-delay: .4s; }
+  @keyframes dot { 0%, 60%, 100% { opacity: .15; } 30% { opacity: 1; } }
+  button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 10px; overflow: hidden; table-layout: fixed; }
+  th { white-space: nowrap; text-align: left; font-weight: 500; color: var(--muted); font-size: .78rem; padding: 10px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 11px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  col.c-line { width: 76px; } col.c-arrow { width: 26px; } col.c-dep { width: 104px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  th.num { text-align: right; }
+
+  .badge {
+    display: inline-block; min-width: 52px; text-align: center; padding: 4px 8px; border-radius: 6px;
+    font-weight: 700; font-size: .9rem; color: #fff; background: #5b6572;
+  }
+  .badge.bus { background: #a5027d; }
+  .badge.suburban { background: #008d4f; }
+
+  /* station -> direction: long names wrap instead of being cut off */
+  .stop { font-size: 1rem; line-height: 1.2; overflow-wrap: anywhere; hyphens: auto; }
+  td.arrow { padding-left: 0; padding-right: 0; text-align: center; color: var(--amber); }
+  th small { display: block; font-size: .9em; }
+  .time { font-size: 1.15rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .time.planned { color: var(--muted); font-weight: 500; }
+  .eta { display: block; color: var(--muted); font-size: .72rem; font-weight: 400; }
+  .delay { display: block; font-size: .72rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .delay.ok { color: var(--green); }
+  .delay.late { color: var(--amber); }
+  .delay.very { color: var(--red); }
+  .delay.none { color: var(--muted); font-weight: 400; }
+  tr.cancelled .time, tr.cancelled .to { text-decoration: line-through; opacity: .55; }
+  tr.cancelled .delay { color: var(--red); }
+
+  .more { display: flex; justify-content: center; gap: 10px; margin: 14px 0; }
+  .more button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; font: inherit; cursor: pointer; }
+  #status { color: var(--muted); font-size: .78rem; text-align: center; min-height: 1.2em; margin-bottom: 14px; }
+  #status.err { color: var(--red); }
+  /* optional background picture (loaded only when switched on) */
+  body.has-bg table { background: rgba(21, 26, 32, .68); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+  body.has-bg td, body.has-bg th { border-bottom-color: rgba(255, 255, 255, .12); }
+  #bg { position: fixed; inset: 0; z-index: -1; display: none; background: center / cover no-repeat; }
+  body.has-bg #bg { display: block; }
+  body.has-bg .clock, body.has-bg #status {
+    text-shadow: 0 0 3px #000, 0 0 8px #000, 0 0 14px rgba(0, 0, 0, .8);
+  }
+  body.has-bg #status.err { color: #ffb3b5; }
+  body.has-bg #status:not(.err) { color: var(--text); }
+  .bgtoggle[hidden] { display: none; }
+  .bgtoggle {
+    display: flex; align-items: center; gap: 8px; width: max-content; margin: 0 0 12px auto;
+    background: rgba(21, 26, 32, .92); border: 1px solid var(--line); border-radius: 999px;
+    padding: 8px 14px; font-size: .82rem; color: var(--text); cursor: pointer; user-select: none;
+  }
+  .bgtoggle input { accent-color: var(--amber); width: 16px; height: 16px; margin: 0; cursor: pointer; }
+  .empty { text-align: center; color: var(--muted); padding: 28px 10px; }
+  .first-add { display: block; margin: 16px auto 0; }
+
+  @media (max-width: 520px) {
+    body { padding: 8px; }
+    col.c-line { width: 54px; } col.c-arrow { width: 16px; } col.c-dep { width: 66px; }
+    .stop { font-size: .88rem; }
+    .num { white-space: nowrap; }
+    .delay, .eta { font-size: .68rem; }
+    th { font-size: .72rem; }
+    td, th { padding: 9px 5px; }
+    .badge { min-width: 42px; font-size: .82rem; padding: 3px 5px; }
+    .time { font-size: 1.05rem; }
+    .clock { font-size: 2.4rem; }
+  }
+  @media (max-width: 370px) {
+    td, th { padding: 9px 3px; }
+    .stop { font-size: .78rem; }
+  }
+  /* fallback colours per product; real line colours come from line-colors.js */
+  .badge.subway { background: #1c5aa5; }
+  .badge.tram { background: #be1414; }
+  .badge.regional, .badge.express { background: #c8102e; }
+  .badge.ferry { background: #0a8ec6; }
+
+  /* clock row with the settings button; the clock stays centred */
+  .top { position: relative; }
+  .setbtn, .searchbtn, .locbtn {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    background: none; border: 0; padding: 10px; color: var(--text); opacity: .45; cursor: pointer;
+  }
+  .setbtn { left: -4px; }
+  .searchbtn { right: -4px; }
+  .locbtn { right: 36px; }
+  .locbtn[hidden] { display: none; }
+  .setbtn svg, .searchbtn svg, .locbtn svg { display: block; width: 22px; height: 22px; }
+  body.has-bg .setbtn, body.has-bg .searchbtn, body.has-bg .locbtn { opacity: .7; filter: drop-shadow(0 0 3px #000); }
+  /* the magnifier opens into a search field over the clock row */
+  .searchbox { position: absolute; inset: 0; z-index: 15; display: flex; align-items: center; gap: 4px; }
+  .searchbox[hidden] { display: none; }
+  .top.searching .setbtn, .top.searching .searchbtn, .top.searching .locbtn, .top.searching .clock { visibility: hidden; }
+  .searchbox input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+  .searchbox input {
+    flex: 1; min-width: 0; background: var(--panel); color: var(--text); border: 1px solid var(--amber);
+    border-radius: 999px; padding: 10px 16px; font: inherit; font-size: 1rem; outline: none;
+  }
+  /* drop-down under the search field: map (stations nearby) and the list */
+  .searchbox .qdrop { position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; max-height: calc(100vh - 90px); overflow-y: auto; }
+  .searchbox .suggest { margin: 0; box-shadow: 0 6px 20px rgba(0, 0, 0, .6); }
+  .qmap { height: 42vh; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 4px; background: #262626;
+          box-shadow: 0 6px 20px rgba(0, 0, 0, .6); }
+  .qmap[hidden] { display: none; }
+  /* OpenStreetMap's tiles are light: turn them dark, but keep the hues (water blue, parks green) */
+  .qmap .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9); }
+  .qmap.leaflet-container .leaflet-control-attribution { background: rgba(13, 16, 20, .8); color: var(--text); font-size: 10px; }
+  .qmap.leaflet-container .leaflet-control-attribution a { color: var(--text); }
+  .stopmark { display: flex; align-items: center; gap: 4px; white-space: nowrap; width: auto !important; height: auto !important; }
+  .stopmark .dot { display: block; flex: 0 0 auto; width: 12px; min-width: 12px; height: 12px; box-sizing: content-box;
+                   border-radius: 50%; background: var(--amber); border: 2px solid #000; }
+  .stopmark b { font: 600 11px/1.2 system-ui, sans-serif; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  .regions { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; }
+  .searchbox .regions { background: var(--bg); }
+  .regions[hidden] { display: none; }
+  .regions button { background: var(--panel); color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+                    padding: 6px 10px; font: inherit; font-size: .8rem; cursor: pointer; }
+  .regions button[aria-pressed="true"] { color: var(--text); border-color: var(--amber); }
+  .suggest .recent { color: var(--muted); margin-right: 6px; }
+  .suggest .dist { color: var(--muted); margin-left: 6px; font-size: .85em; white-space: nowrap; }
+  .suggest li.note { color: var(--muted); cursor: default; }
+  /* temporary station from the search, and the "only this line" bar */
+  .filters button.temp { border-color: var(--amber); color: var(--text); }
+  .linefilter { display: flex; align-items: center; gap: 8px; margin: -4px 0 8px; font-size: .85rem; color: var(--muted); }
+  .linefilter[hidden] { display: none; }
+  .linefilter button { background: none; border: 0; color: var(--amber); font: inherit; padding: 4px 2px; cursor: pointer; }
+  #rows tr[data-line] { cursor: pointer; }
+  /* disruption messages: dot on the line badge, one-line bar that expands */
+  .badge { position: relative; }
+  .badge.warn::after, .badge.info::after {
+    content: ""; position: absolute; top: -4px; right: -4px; width: 10px; height: 10px; border-radius: 50%;
+    background: var(--amber); box-shadow: 0 0 0 2px var(--panel);
+  }
+  .badge.info::after { background: var(--muted); }
+  .badge.ev { background-image: repeating-linear-gradient(135deg, transparent 0 5px, rgba(255, 255, 255, .22) 5px 10px) !important; }
+  .notices { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin: 0 0 10px; overflow: hidden; }
+  .notices[hidden] { display: none; }
+  body.has-bg .notices { background: rgba(21, 26, 32, .85); }
+  .nt-head {
+    display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; color: var(--text);
+    font: inherit; font-size: .82rem; padding: 9px 12px; cursor: pointer; text-align: left;
+  }
+  .nt-icon { color: var(--amber); }
+  .nt-count { font-weight: 650; white-space: nowrap; }
+  .nt-preview { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  .nt-preview .badge, .nt-top .badge { min-width: 0; font-size: .72rem; padding: 1px 6px; margin-right: 4px; }
+  .nt-arrow { color: var(--muted); }
+  .nt-item { padding: 10px 12px; border-top: 1px solid var(--line); font-size: .85rem; }
+  .nt-disruption { box-shadow: inset 3px 0 0 var(--amber); }
+  .nt-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+  .nt-text { color: var(--text); line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; }
+  .nt-links { margin-top: 4px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .nt-links a { color: var(--accent, #6cb4ff); }
+  .nt-until { color: var(--muted); font-size: .75rem; margin-top: 4px; }
+  .foot { text-align: center; font-size: .8rem; margin: 0 0 20px; }
+  .foot a { color: var(--muted); }
+
+  /* settings and station editor: full-screen sheets */
+  .sheet {
+    position: fixed; inset: 0; z-index: 20; overflow-y: auto; background: var(--bg);
+    padding: 8px 14px 24px; overscroll-behavior: contain;
+  }
+  .sheet[hidden] { display: none; }
+  .sheet > * { max-width: 640px; margin-left: auto; margin-right: auto; }
+  .sheet-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .sheet-head h2 { font-size: 1.15rem; margin: 0; font-weight: 650; }
+  .iconbtn { background: none; border: 0; color: var(--text); font: inherit; font-size: 1.3rem; padding: 6px 10px; cursor: pointer; }
+  .sheet h3 { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; margin: 22px 0 8px; }
+  .hint { color: var(--muted); font-size: .78rem; margin: 4px 0 8px; }
+  .hint.err { color: var(--red); }
+  .btn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 9px 14px; font: inherit; font-size: .9rem; cursor: pointer;
+  }
+  .btn.primary { background: var(--amber); color: #1a1300; border-color: var(--amber); font-weight: 650; }
+  .btn:disabled { opacity: .4; }
+  .btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .linkbtn { background: none; border: 0; color: var(--muted); text-decoration: underline; font: inherit; font-size: .82rem; padding: 18px 0 0; cursor: pointer; }
+
+  .st-list { background: var(--panel); border-radius: 10px; overflow: hidden; }
+  .st-row { display: flex; align-items: center; gap: 4px; padding: 8px 6px 8px 12px; border-bottom: 1px solid var(--line); }
+  .st-row:last-child { border-bottom: 0; }
+  .st-info { flex: 1; min-width: 0; }
+  .st-name { font-weight: 600; }
+  .st-sum { color: var(--muted); font-size: .75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-row .iconbtn { font-size: 1.05rem; padding: 6px 7px; color: var(--muted); }
+  .st-row .iconbtn:disabled { opacity: .25; }
+  .st-add { width: 100%; text-align: left; background: none; border: 0; color: var(--amber); font: inherit; padding: 11px 12px; cursor: pointer; }
+  .st-empty { color: var(--muted); padding: 11px 12px; font-size: .85rem; }
+
+  .field { display: block; margin: 14px 0 0; }
+  .field > span { display: block; color: var(--muted); font-size: .78rem; margin-bottom: 5px; }
+  .field input {
+    width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; font: inherit; font-size: 1rem;
+  }
+  .field input:focus { outline: none; border-color: var(--amber); }
+  .suggest { list-style: none; margin: 4px 0 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .suggest:empty { display: none; }
+  .suggest li { padding: 10px 12px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+  .suggest li:last-child { border-bottom: 0; }
+  .suggest li:active { background: var(--line); }
+  .suggest .prods { color: var(--muted); font-size: .75rem; white-space: nowrap; }
+
+  .lines { margin-top: 18px; }
+  .line-card { background: var(--panel); border-radius: 10px; margin-bottom: 8px; padding: 6px 10px; }
+  .chk { display: flex; align-items: center; gap: 10px; padding: 7px 0; cursor: pointer; }
+  .chk input { accent-color: var(--amber); width: 20px; height: 20px; margin: 0; flex: none; }
+  .chk .badge { min-width: 46px; }
+  .dirs { padding-left: 30px; border-top: 1px solid var(--line); }
+  .dir-text { min-width: 0; }
+  .dir-text small { display: block; color: var(--muted); font-size: .72rem; }
+  .sheet-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+</style>
+</head>
+<body>
+<div id="bg" aria-hidden="true"></div>
+<div id="ptr" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="arc" cx="12" cy="12" r="9"/></svg></div>
+<div class="top">
+  <button class="setbtn" id="setbtn" aria-label="Einstellungen">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+  </button>
+  <div class="clock" id="clock" aria-label="Uhrzeit">--:--:--</div>
+  <button class="locbtn" id="locbtn" aria-label="Haltestellen in der Nähe" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+  </button>
+  <button class="searchbtn" id="searchbtn" aria-label="Haltestelle suchen">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>
+  </button>
+  <div class="searchbox" id="searchbox" hidden>
+    <input id="q" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Haltestelle suchen" aria-label="Haltestelle suchen">
+    <button class="iconbtn" id="q-close" aria-label="Suche schließen">✕</button>
+    <div class="qdrop">
+      <div class="regions" data-regions></div>
+      <div class="qmap" id="q-map" hidden></div>
+      <ul class="suggest" id="q-suggest"></ul>
+    </div>
+  </div>
+</div>
+
+<header>
+  <div class="filters" id="filters"></div>
+</header>
+
+<div class="linefilter" id="linefilter" hidden></div>
+<div class="notices" id="notices" hidden></div>
+
+<table>
+  <colgroup><col class="c-line"><col><col class="c-arrow"><col><col class="c-dep"><col class="c-dep"></colgroup>
+  <thead><tr><th>Linie</th><th>Station</th><th></th><th>Richtung</th><th class="num">Abfahrt <small>tatsächlich</small></th><th class="num">Abfahrt <small>geplant</small></th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<div class="more" id="more"></div>
+<div id="status">Lade …</div>
+<label class="bgtoggle"><input type="checkbox" id="bgcheck"> Hintergrundbild</label>
+<p class="foot">Daten: <a href="https://www.rejseplanen.dk" target="_blank" rel="noopener">Rejseplanen</a> · <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></p>
+<p class="foot"><a href="https://github.com/olliimnetz/afgang-web" target="_blank" rel="noopener">Quellcode</a> · <a href="https://github.com/olliimnetz/afgang-web/issues" target="_blank" rel="noopener">Kontakt</a></p>
+
+<!-- settings -->
+<div class="sheet" id="settings" hidden>
+  <div class="sheet-head"><button class="iconbtn" data-close aria-label="Schließen">✕</button><h2>Einstellungen</h2></div>
+
+  <h3>Sprache</h3>
+  <div class="regions" id="langs"></div>
+
+  <h3>Hintergrundbild</h3>
+  <div class="btnrow">
+    <button class="btn" id="bgpick">Bild auswählen</button>
+    <button class="btn" id="bgreset">Bild entfernen</button>
+  </div>
+  <p class="hint" id="bginfo"></p>
+  <input type="file" id="bgfile" accept="image/*" hidden>
+
+  <h3>Stationen unter „Alle“</h3>
+  <div class="st-list" id="grp-main"></div>
+  <h3>Stationen auf Abruf</h3>
+  <p class="hint">Eigene Taste in der zweiten Zeile; werden nur geladen, wenn ausgewählt.</p>
+  <div class="st-list" id="grp-extra"></div>
+
+  <button class="linkbtn" id="streset">Alle Stationen löschen</button>
+</div>
+
+<!-- station editor -->
+<div class="sheet" id="editor" hidden>
+  <div class="sheet-head"><button class="iconbtn" data-close aria-label="Zurück">✕</button><h2 id="ed-title">Station</h2></div>
+  <label class="field"><span>Haltestelle suchen</span>
+    <input id="ed-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="z. B. Nørreport">
+  </label>
+  <div class="regions" data-regions></div>
+  <ul class="suggest" id="ed-suggest"></ul>
+  <label class="field"><span>Name auf der Taste</span><input id="ed-label" maxlength="18"></label>
+  <div class="lines" id="ed-lines"></div>
+  <p class="hint err" id="ed-err"></p>
+  <div class="sheet-foot">
+    <button class="btn" data-close>Abbrechen</button>
+    <button class="btn primary" id="ed-save">Speichern</button>
+  </div>
+</div>
+
+<script src="lang.js"></script>
+<script src="line-colors.js"></script>
+<script>
+// ---- Language ----
+// German texts are the keys; Danish and English are in lang.js. Follows the phone's
+// language (English if it is none of the three) until one is chosen in the settings.
+const LANGS = { da: "Dansk", en: "English", de: "Deutsch" };
+const STORE_LANG = "afgang-lang";
+const LANG = (() => {
+  let l = null; try { l = localStorage.getItem(STORE_LANG); } catch (e) {}
+  if (!LANGS[l]) l = (navigator.language || "da").slice(0, 2).toLowerCase();
+  return LANGS[l] ? l : "en";
+})();
+const T = (text, ...args) => {
+  const t = (window.TEXTS[LANG] || {})[text] || text;
+  return t.replace(/\{(\d)\}/g, (m, i) => args[i]);
+};
+document.documentElement.lang = LANG;
+(function translateMarkup() {
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode()); ) {
+    const t = n.nodeValue.trim();
+    if (t && n.parentNode.nodeName !== "SCRIPT") n.nodeValue = n.nodeValue.replace(t, () => T(t));
+  }
+  for (const a of ["placeholder", "aria-label"]) document.querySelectorAll("[" + a + "]").forEach(e => e.setAttribute(a, T(e.getAttribute(a))));
+})();
+
+// ---- General settings ----
+const CONFIG = {
+  refreshSeconds: 30,     // poll interval while the app is open
+  durationMin: 90,        // look-ahead window
+  pageSize: 20,           // rows shown at first / added per "Mehr anzeigen"
+  maxPerGroup: 4,         // stations per group (settings)
+  timeZone: "Europe/Copenhagen",
+  // tried in order; bvg answers in ~0.2 s, vbb often takes 1-2 s
+  apis: ["https://v6.bvg.transport.rest", "https://v6.vbb.transport.rest"],
+  timeoutSeconds: [3, 8],  // per API in the list: give up on the fast one quickly
+  remarksSeconds: 60,     // disruption messages are fetched with every 4th refresh only
+  // stops outside the VBB (Hamburg, Lübeck ...): https://transitous.org, a volunteer-run service
+  transitous: "https://api.transitous.org/api",
+  transitousRefreshSeconds: 30, // go easy on it
+};
+// Search area: one here, so the area buttons stay hidden (main has several). vbb: search in the VBB data (only: "de:12" = Brandenburg);
+// box [south, north, west, east] and near: search in Transitous. more: towns that are
+// added to the text when the text alone finds little inside the box ("Markt").
+const REGIONS = [
+  { key: "dk", label: "Danmark", near: [55.67, 12.55], box: [54.5, 57.8, 8.0, 15.3] },
+];
+const VBB_BOX = [0, 0, 0, 0]; // never: everything comes from Transitous
+const ALL_PRODUCTS = ["suburban", "subway", "tram", "bus", "ferry", "express", "regional"];
+
+// Everyone picks their own stations in the app (settings); they are saved in that person's
+// browser only. This public version starts empty: do not put your own stations here.
+//   main: shown under "Alle"; extra: loaded only when their button is tapped
+//   sel: one entry per line; dirs: null = all directions, else a list of
+//   { via: stop ID of the next stop (the API filters on it), name: that stop, dests: destinations seen }
+const DEFAULT_STATIONS = { main: [], extra: [] };
+
+const STORE_STATIONS = "abfahrt-stations-v1", STORE_BG = "abfahrt-bg", STORE_BG_IMG = "abfahrt-bg-img";
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); return true; } catch (e) { return false; } };
+
+function loadStations() {
+  try {
+    const s = JSON.parse(lsGet(STORE_STATIONS));
+    if (s && Array.isArray(s.main) && Array.isArray(s.extra)) return s;
+  } catch (e) {}
+  return JSON.parse(JSON.stringify(DEFAULT_STATIONS));
+}
+let groups = loadStations();
+let STATIONS = [], MAIN = [];
+
+const REFRESH_MS = CONFIG.refreshSeconds * 1000;
+const PAGE = CONFIG.pageSize;
+// per station: departures, last error, time of the last successful fetch (ms)
+const state = {};
+let filter = "all";
+let visible = PAGE;
+let pollTimer = null;
+const inFlight = new Map(); // station key -> running fetch
+
+const clockFmt = new Intl.DateTimeFormat("de-DE", {
+  timeZone: CONFIG.timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+});
+const hmFmt = new Intl.DateTimeFormat("de-DE", {
+  timeZone: CONFIG.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+function tickClock() { document.getElementById("clock").textContent = clockFmt.format(new Date()); }
+tickClock();
+setInterval(tickClock, 1000);
+
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+// Line badge in the official VBB colours (line-colors.js, made from data/*linienfarben*.csv).
+// S-/U-Bahn and regional lines are matched by name; buses, trams and ferries also by
+// operator, since their numbers repeat between cities ("B/522" matches line "B").
+const COLORS = window.LINE_COLORS || { rail: {}, local: {}, generic: {} };
+const RAIL = new Set(["suburban", "subway", "regional", "express"]);
+const trColors = new Map(); // "t:operator|line" -> [background, text]
+function lineColor(name, product, operator) {
+  // Transitous lines bring their own colours; an "S1" there is not Berlin's S1
+  if ((operator || "").startsWith("t:")) return trColors.get(operator + "|" + name) || (RAIL.has(product) ? COLORS.rail[name] : COLORS.generic[product]) || null;
+  if (RAIL.has(product) || COLORS.rail[name]) return COLORS.rail[name] || null;
+  const op = (operator || "") + "|";
+  return COLORS.local[op + name] || COLORS.local[op + name.split("/")[0]] || COLORS.generic[product] || null;
+}
+function badge(name, product, operator) {
+  const b = el("span", "badge " + (product || ""), name);
+  const c = lineColor(name, product, operator);
+  if (c) { b.style.background = c[0]; b.style.color = c[1]; }
+  return b;
+}
+// "S+U Hermannstr. (Berlin)" -> "Hermannstr.", "S+U Alexanderplatz Bhf (Berlin)" -> "Alexanderplatz"
+const shortName = n => (n || "").replace(/\s*\((Berlin|Potsdam)\)\s*$/, "").replace(/^(S\+U|S|U)\s+/, "")
+  .replace(/\s+Bhf$/, "").replace(/\s*\([^)]*\)$/, "").replace(/\s+St\.$/, "").trim();
+
+// ---- API ----
+async function fetchJson(url, signal, timeoutSeconds = 8) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutSeconds * 1000);
+  if (signal) signal.addEventListener("abort", () => ctrl.abort());
+  try {
+    const r = await fetch(url, { cache: "no-store", signal: ctrl.signal });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(t);
+  }
+}
+async function apiJson(path, params) { // tries each API in turn
+  let lastErr;
+  for (const [i, base] of CONFIG.apis.entries()) {
+    try { return await fetchJson(base + path + "?" + new URLSearchParams(params), null, CONFIG.timeoutSeconds[i]); }
+    catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+// A station becomes one query per "via" stop (the API filters the direction itself,
+// which keeps answers small and also catches trains that end early), plus one query
+// for lines wanted in all directions. filter: line -> null (all) | Set of destinations
+function plan(st) {
+  if (st.all) return [{ via: "", filter: null, products: new Set(ALL_PRODUCTS), all: true }]; // searched station
+  if (isTr(st.stopId)) return [trPlan(st)];
+  const qs = new Map();
+  const q = via => qs.get(via) || qs.set(via, { via, filter: new Map(), products: new Set() }).get(via);
+  for (const s of st.sel) {
+    if (!s.dirs) { q("").filter.set(s.line, null); q("").products.add(s.product); continue; }
+    for (const d of s.dirs) {
+      const g = q(d.via || "");
+      g.products.add(s.product);
+      if (d.via) { g.filter.set(s.line, null); continue; }
+      const cur = g.filter.get(s.line); // no via known: filter by destination name
+      if (cur === null) continue;
+      const set = cur || new Set();
+      d.dests.forEach(x => set.add(x));
+      g.filter.set(s.line, set);
+    }
+  }
+  return [...qs.values()];
+}
+
+function queryUrl(st, q, base, remarks) {
+  const params = { duration: CONFIG.durationMin, results: q.all ? 60 : q.repl ? 30 : Math.min(60, 15 + 15 * q.filter.size),
+                   remarks: remarks ? "true" : "false", language: "de", pretty: "false", includeRelatedStations: "false" };
+  for (const p of ALL_PRODUCTS) params[p] = q.products.has(p) ? "true" : "false";
+  if (q.via) params.direction = q.via;
+  return base + "/stops/" + st.stopId + "/departures?" + new URLSearchParams(params);
+}
+
+// Start-up prefetch done by the Android app (see MainActivity): the first request
+// for a URL may already be running or finished before this page even loaded.
+const Native = window.AbfahrtNative;
+const PENDING = "\u0000pending";
+const waiting = {};
+window.__prefetched = (url, body) => { const f = waiting[url]; delete waiting[url]; if (f) f(body); };
+function claimPrefetched(url) {
+  if (!Native) return Promise.resolve(null);
+  try {
+    const r = Native.claim(url);
+    if (r === PENDING) return new Promise(res => { waiting[url] = res; });
+    return Promise.resolve(r || null);
+  } catch (e) { return Promise.resolve(null); }
+}
+
+// On the Pi the page asks the Pi (app.py), which keeps the answers warm: station
+// buttons (warm=1) are re-fetched there every 15 s, so they are ready at once.
+// If the Pi cannot help, the page asks the APIs itself.
+const PROXY = !Native && /^https?:$/.test(location.protocol) ? location.origin + "/api" : null;
+
+async function runQuery(st, q, remarks) {
+  if (isTr(st.stopId)) return trDepartures(st, q);
+  const pre = await claimPrefetched(queryUrl(st, q, CONFIG.apis[0], remarks));
+  if (pre) { try { return JSON.parse(pre); } catch (e) {} }
+  if (PROXY) {
+    try { return await fetchJson(queryUrl(st, q, PROXY, remarks) + (st.all ? "" : "&warm=1"), null, 12); }
+    catch (e) {}
+  }
+  let lastErr;
+  for (const [i, base] of CONFIG.apis.entries()) {
+    try { return await fetchJson(queryUrl(st, q, base, remarks), null, CONFIG.timeoutSeconds[i]); }
+    catch (e) { lastErr = e; }
+  }
+  throw lastErr;
+}
+
+// ---- Transitous (stops outside the VBB) ----
+// Answers are converted to the shape of the VBB ones, so the rest of the page does not
+// care. VBB stop IDs are plain numbers, Transitous ones are not. A stop listed by several
+// feeds ("Ratzeburg" for trains, "Bf. Ratzeburg" for buses) has its IDs joined with "|".
+// There are no disruption messages; cancelled trips and rail replacement are recognised.
+const isTr = id => !!id && !/^\d+$/.test(id);
+const TR_MODES = { suburban: "SUBURBAN", subway: "SUBWAY", tram: "TRAM", bus: "BUS,ODM", ferry: "FERRY",
+                   express: "HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL", regional: "REGIONAL_RAIL,REGIONAL_FAST_RAIL" };
+const TR_PRODUCT = Object.fromEntries(Object.entries(TR_MODES).flatMap(([p, ms]) => ms.split(",").map(m => [m, p])));
+const trProducts = modes => Object.fromEntries((modes || []).filter(m => TR_PRODUCT[m]).map(m => [TR_PRODUCT[m], true]));
+
+// Directions: the timetable's direction number ("dir:0" / "dir:1"), which also covers
+// trips that end early; the destinations seen in the editor count as well.
+function trPlan(st) {
+  const filter = new Map(), products = new Set(["bus"]); // bus: rail replacement keeps the line's name
+  for (const s of st.sel) {
+    products.add(s.product);
+    if (!s.dirs) { filter.set(s.line, null); continue; }
+    const ids = new Set(s.dirs.map(d => d.via)), dests = new Set(s.dirs.flatMap(d => d.dests));
+    filter.set(s.line, { has: (dest, d) => dests.has(dest) || (d.directionId != null && ids.has("dir:" + d.directionId)) });
+  }
+  return { via: "", filter, products };
+}
+function trUrls(st, q) {
+  const modes = [...(q.all ? ALL_PRODUCTS : q.products)].map(p => TR_MODES[p]).filter(Boolean).sort().join(",");
+  const params = { ...(q.all ? { n: q.wide ? 200 : 60 } : { n: 10, window: CONFIG.durationMin * 60 }), mode: modes, language: LANG };
+  return st.stopId.split("|").map(id => CONFIG.transitous + "/v5/stoptimes?" + new URLSearchParams({ stopId: id, ...params }));
+}
+function trConvert(x) {
+  const pl = x.place || {}, operator = "t:" + (x.agencyName || "");
+  let name = (x.displayName || x.routeShortName || "?").replace(/\s*\(\d+\)$/, ""); // "RE3 (82119)"
+  const product = TR_PRODUCT[x.mode] || "bus";
+  // regional and long-distance trains are named after the train number: "RE 2218" -> "RE",
+  // Jutland's "5343" -> "RE", Øresund trains "1051" / "Ø Göteborg-..." -> "Ø"
+  if (product === "regional" || product === "express")
+    name = /^\d+$/.test(name) && /Skåne|Øresund|Öresund/i.test(x.agencyName || "") ? "Ø"
+      : name.replace(/^(\p{L}+)\s.*$/u, "$1").replace(/^\d{4,}$/, "RE");
+  if (/^[\da-f]{6}$/i.test(x.routeColor || ""))
+    trColors.set(operator + "|" + name, ["#" + x.routeColor, "#" + (/^[\da-f]{6}$/i.test(x.routeTextColor || "") ? x.routeTextColor : "ffffff")]);
+  const planned = pl.scheduledDeparture, when = pl.departure || planned;
+  const ev = product === "bus" && /^(de|at|eu)-/.test(x.routeId || pl.stopId || "") && /^(RE|RB|S|U)\s?\d/.test(name);
+  return { tripId: x.tripId, line: { name, product, operator: { name: operator } }, direction: x.headsign || "",
+           directionId: x.directionId, when, plannedWhen: planned, realTime: !!x.realTime,
+           delay: x.realTime && when && planned ? (Date.parse(when) - Date.parse(planned)) / 1000 : null,
+           cancelled: !!(x.cancelled || x.tripCancelled || pl.cancelled), remarks: ev ? [{ type: "hint", code: "EV" }] : [] };
+}
+async function trFetch(st, q) {
+  const answers = await Promise.all(trUrls(st, q).map(async url => {
+    const pre = await claimPrefetched(url);
+    if (pre) { try { return JSON.parse(pre); } catch (e) {} }
+    return fetchJson(url);
+  }));
+  const byKey = new Map(); // two feeds may list the same trip: keep the one with live data
+  for (const d of answers.flatMap(a => a.stopTimes || []).map(trConvert)) {
+    if (!d.when) continue;
+    const key = d.line.name + "|" + d.direction + "|" + d.plannedWhen + (answers.length > 1 ? "" : "|" + d.tripId);
+    if (!byKey.has(key) || (d.realTime && !byKey.get(key).realTime)) byKey.set(key, d);
+  }
+  return [...byKey.values()].sort((a, b) => a.when < b.when ? -1 : a.when > b.when ? 1 : 0);
+}
+async function trDepartures(st, q) {
+  let deps;
+  try { deps = await trFetch(st, q); }
+  catch (e) {
+    if (!/HTTP 4(00|04|22)/.test(e && e.message) || !await trFindAgain(st)) throw e;
+    deps = await trFetch(st, q);
+  }
+  // the usual look-ahead; where little runs, the next 8 within 6 hours
+  const now = Date.now(), mine = deps.filter(d => !q.filter || q.filter.has(d.line.name));
+  return mine.filter((d, i) => { const min = (Date.parse(d.when) - now) / 60000; return min <= CONFIG.durationMin || (i < 8 && min <= 360); });
+}
+// Stop IDs change now and then (some contain the year of the timetable): look the stop
+// up again by name, at the saved position, and remember the new ID.
+async function trFindAgain(st) {
+  if (!st.at) return false;
+  const found = (await trStops(st.stopName, { near: st.at, box: [st.at[0] - .01, st.at[0] + .01, st.at[1] - .015, st.at[1] + .015] }))
+    .filter(l => l.id !== st.stopId);
+  if (!found.length) return false;
+  const old = st.stopId;
+  st.stopId = found[0].id;
+  let saved = false;
+  for (const g of [...groups.main, ...groups.extra]) if (g.stopId === old) { g.stopId = st.stopId; saved = true; }
+  if (saved) lsSet(STORE_STATIONS, JSON.stringify(groups));
+  const recent = recentStops();
+  if (recent.some(r => r.id === old)) lsSet(STORE_RECENT, JSON.stringify(recent.map(r => r.id === old ? { ...r, id: st.stopId } : r)));
+  return true;
+}
+const metres = (a, b) => Math.round(Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111320);
+const inBox = (p, b) => p[0] >= b[0] && p[0] <= b[1] && p[1] >= b[2] && p[1] <= b[3];
+// "Bf. Mölln" = "Mölln(Lauenb)"; "U S Landungsbrücken" = "Landungsbrücken"
+const stopCore = n => norm(n).replace(/\(.*?\)/g, " ").replace(/\b(bf|bhf|bahnhof|st|[su])\b\.?/g, " ").replace(/[^a-z0-9\u00e6\u00f8]+/g, " ").trim();
+function trMerge(list) {
+  const out = [];
+  for (const l of list) {
+    const same = out.find(o => stopCore(o.name) === stopCore(l.name) && metres(o.at, l.at) < 250);
+    if (!same) { out.push(l); continue; }
+    const ids = same.id.split("|");
+    if (ids.length < 5 && !ids.includes(l.id)) same.id += "|" + l.id;
+    Object.assign(same.products, l.products);
+  }
+  return out;
+}
+// Other countries' feeds list Danish stations too, with only their own trains; "Via - X"
+// are technical points. Stops merged from several feeds (København H) have many modes.
+const trKeep = l => !/^Via - /.test(l.name) && (l.id.startsWith("dk-") || Object.keys(l.products).length > 2);
+const trStop = l => ({ id: l.id, name: l.name, products: trProducts(l.modes), at: [l.lat, l.lon] });
+async function trStops(text, region) {
+  const ask = async t => (await fetchJson(CONFIG.transitous + "/v1/geocode?" + new URLSearchParams({ text: t, type: "STOP",
+    place: region.near.join(","), placeBias: 20, numResults: 20, language: LANG })))
+    .map(trStop).filter(l => Object.keys(l.products).length && trKeep(l) && inBox(l.at, region.box));
+  let res = await ask(text);
+  if (res.length < 4 && region.more) {
+    const more = await Promise.all(region.more.map(m => ask(text + " " + m).catch(() => [])));
+    const t = stopCore(text);
+    res = [...res, ...more.flat().filter(l => norm(l.name).includes(t) && !res.some(r => r.id === l.id))];
+  }
+  return trMerge(res).slice(0, 10);
+}
+// A station and the bus stops around it are separate stops here, told apart by the street
+// in brackets: "Example St." and "Example St. (Some Street)". Joins them when a
+// stop is picked. (Stops with the same full name already answer for each other.)
+async function trGather(loc) {
+  if (!loc.at || loc.id.includes("|")) return loc;
+  try {
+    const [la, lo] = loc.at;
+    const near = (await fetchJson(CONFIG.transitous + "/v1/map/stops?" + new URLSearchParams({
+      min: (la - .0025).toFixed(5) + "," + (lo - .0045).toFixed(5), max: (la + .0025).toFixed(5) + "," + (lo + .0045).toFixed(5) }), null, 3))
+      .map(l => trStop({ ...l, id: l.stopId })).filter(l => l.id && l.id.startsWith("dk-") && trKeep(l) && l.name !== loc.name);
+    const one = near.filter((l, i) => near.findIndex(x => x.name === l.name) === i);
+    const all = trMerge([{ ...loc, products: { ...loc.products } }, ...one])[0];
+    return { ...loc, id: all.id, products: all.products };
+  } catch (e) { return loc; }
+}
+async function trNearby(pos) {
+  const res = await fetchJson(CONFIG.transitous + "/v1/reverse-geocode?" + new URLSearchParams({ place: pos.lat.toFixed(5) + "," + pos.lon.toFixed(5),
+    type: "STOP", numResults: 20, language: LANG }));
+  return trMerge(res.map(trStop).filter(l => Object.keys(l.products).length && trKeep(l)))
+    .map(l => ({ ...l, distance: metres([pos.lat, pos.lon], l.at) })).sort((a, b) => a.distance - b.distance).slice(0, 10);
+}
+
+// ---- replacement services (Ersatzverkehr) ----
+// When trains are replaced by buses, the buses run as separate lines named after the
+// train line ("S46X", "S46A", product bus, hint T("Ersatzverkehr")). They are missed by the
+// station's normal queries (other product, other route, so the "via" filter does not
+// fit), so stations with rail lines get one extra bus query: once a minute, and on every
+// refresh while replacement buses are running.
+const RAIL_PRODUCTS = new Set(["suburban", "subway", "regional", "express", "tram"]);
+const replQuery = { via: "", filter: null, products: new Set(["bus"]), repl: true };
+function replacedLine(name, sel) { // "S46X" -> the selected "S46" entry
+  return sel.find(s => RAIL_PRODUCTS.has(s.product) && name !== s.line &&
+    new RegExp("(^|\\s)" + s.line.replace(/[^\w]/g, "\\$&") + "([A-Z]|\\s|$)").test(name));
+}
+const isEV = d => (d.remarks || []).some(r => r.code === "EV" || /ersatzverkehr/i.test(r.text || "")) ||
+  /-ev\d*$/.test((d.line && d.line.id) || "");
+// Is a bus heading the selected way? Compare its destination with the selected
+// direction's next stop, seen from the station (coordinates of those stops are cached).
+const STORE_XY = "abfahrt-stop-xy";
+let stopXY = (() => { try { return JSON.parse(lsGet(STORE_XY)) || {}; } catch (e) { return {}; } })();
+async function stopCoords(ids) {
+  const missing = ids.filter(id => !stopXY[id]);
+  await Promise.all(missing.map(async id => {
+    try {
+      const st = await apiJson("/stops/" + id, { linesOfStops: "false", pretty: "false" });
+      if (st.location) stopXY[id] = [st.location.latitude, st.location.longitude];
+    } catch (e) {}
+  }));
+  if (missing.length) lsSet(STORE_XY, JSON.stringify(stopXY));
+}
+function sameWay(from, via, dest) {
+  if (!from || !via || !dest) return true; // unknown: rather show it
+  const k = Math.cos(from[0] * Math.PI / 180);
+  return (via[0] - from[0]) * (dest[0] - from[0]) + (via[1] - from[1]) * k * (dest[1] - from[1]) * k > 0;
+}
+const xy = loc => loc && loc.latitude != null ? [loc.latitude, loc.longitude] : null;
+
+// Departures of a station; with remarks also its disruption messages (Map id -> message),
+// taken only from departures that pass the station's line/direction filter.
+async function fetchStation(st, remarks) {
+  const s = state[st.key];
+  const qs = plan(st);
+  const hasRail = !st.all && !isTr(st.stopId) && st.sel.some(x => RAIL_PRODUCTS.has(x.product));
+  if (hasRail && (remarks || s.replActive)) qs.push(replQuery);
+  const answers = await Promise.all(qs.map(q => runQuery(st, q, remarks || q.repl)));
+  const items = [], seen = new Set(), warnings = remarks ? new Map() : null;
+  const evLines = new Map(); // replaced line -> names of the replacement lines
+  const evOp = new Map();    // replaced line -> operator (for its colour)
+  let replFound = false;
+  const note = (key, w, name, line) => {
+    let m = warnings.get(key);
+    if (!m) warnings.set(key, m = { ...w, id: key, lines: new Map() });
+    m.lines.set(name, { product: line.product || "", operator: line.operator ? line.operator.name : "" });
+  };
+  for (let i = 0; i < answers.length; i++) {
+    const q = qs[i], filt = q.filter;
+    const deps = Array.isArray(answers[i]) ? answers[i] : (answers[i].departures || []);
+    if (q.repl) { // which buses replace a selected line, in the selected direction?
+      const vias = st.sel.flatMap(x => (x.dirs || []).map(d => d.via)).filter(Boolean);
+      if (deps.some(d => d.line && replacedLine(d.line.name || "", st.sel))) await stopCoords(vias);
+    }
+    for (const d of deps) {
+      const line = d.line || {};
+      const name = line.name || "?";
+      let replaces = null;
+      if (q.repl) {
+        const base = replacedLine(name, st.sel);
+        if (!base) continue;
+        const from = xy(d.stop && d.stop.location), dest = xy(d.destination && d.destination.location);
+        if (base.dirs && !base.dirs.some(x => !x.via || sameWay(from, stopXY[x.via], dest))) continue;
+        replaces = base;
+      } else if (filt && !filt.has(name)) continue;
+      const direction = d.direction || "";
+      const dests = filt ? filt.get(name) : null;
+      if (dests && !dests.has(direction, d)) continue;
+      const when = d.when || d.plannedWhen;
+      if (!when) continue; // cancelled without any time
+      const id = (d.tripId || name + direction) + "|" + (d.plannedWhen || when);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const ev = replaces || isEV(d) ? (replaces ? replaces.line : name) : null;
+      if (replaces) replFound = true;
+      if (ev) evLines.set(ev, (evLines.get(ev) || new Set()).add(name));
+      if (ev && !replaces) evOp.set(ev, line.operator);
+      if (warnings) for (const r of d.remarks || []) {
+        if (r.type !== "warning") continue; // skip hints like "Fahrradmitnahme möglich"
+        note(r.id || r.summary + r.text, {
+          cat: (r.categories || [])[0] || 0, prio: r.priority == null ? 100 : r.priority,
+          summary: decodeHtml(r.summary).replace(/\.$/, ""), ...noteText(r.text),
+          from: r.validFrom ? Date.parse(r.validFrom) : 0, until: r.validUntil ? Date.parse(r.validUntil) : 0,
+        }, name, line);
+      }
+      const ts = Date.parse(when);
+      items.push({
+        line: name,
+        product: line.product || "",
+        operator: line.operator ? line.operator.name : "",
+        replaces: replaces ? { line: replaces.line, product: replaces.product } : null,
+        direction,
+        station: st.label + (ev ? " · " + T("Ersatzverkehr") : ""),
+        station_key: st.key,
+        time: hmFmt.format(ts),
+        planned: d.plannedWhen ? hmFmt.format(Date.parse(d.plannedWhen)) : null,
+        ts: Math.floor(ts / 1000),
+        delay_min: d.delay == null ? null : Math.round(d.delay / 60),
+        cancelled: !!d.cancelled,
+      });
+    }
+  }
+  if (qs.includes(replQuery)) s.replActive = replFound;
+  // Ersatzverkehr often comes without any message: add one per replaced line
+  if (warnings) for (const [base, names] of evLines) {
+    const list = [...names].filter(n => n !== base);
+    const w = { cat: 2, prio: 20, summary: T("Ersatzverkehr"), from: 0, until: 0,
+                text: list.length ? T("{0} wird durch Busse ersetzt ({1}).", base, list.join(", ")) : T("{0}: Ersatzverkehr mit Bussen.", base) };
+    const sel = st.sel && st.sel.find(x => x.line === base);
+    note("ev:" + base, w, base, { product: sel ? sel.product : "bus", operator: evOp.get(base) });
+    for (const n of list) note("ev:" + base, w, n, { product: "bus" });
+  }
+  return { items, warnings };
+}
+// Message texts are HTML (tags like <br> and <a href>, entities like &#60;),
+// sometimes encoded twice. DOMParser documents are inert: nothing runs or loads.
+// Returns plain text (line breaks kept) and the links found in it.
+function cleanHtml(t) {
+  let s = String(t || ""), text = s;
+  const links = [];
+  for (let i = 0; i < 3; i++) {
+    const doc = new DOMParser().parseFromString(s, "text/html");
+    for (const a of doc.querySelectorAll("a[href]")) {
+      const href = a.getAttribute("href").trim();
+      if (/^https?:\/\//i.test(href) && !links.some(l => l.href === href))
+        links.push({ href, label: a.textContent.replace(/[\[\]]/g, "").trim() || "Link" });
+      a.remove();
+    }
+    doc.querySelectorAll("br, p, div, li").forEach(n => n.before("\n"));
+    text = doc.body.textContent;
+    if (!/<\/?[a-z][^>]*>|&(#\d+|#x[\da-f]+|[a-z]+);/i.test(text)) break; // fully decoded
+    s = text;
+  }
+  text = text.replace(/[ \t\r\f\v\u00a0]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{2,}/g, "\n").trim();
+  return { text, links };
+}
+function noteText(t) { const c = cleanHtml(t); return { text: c.text, links: c.links }; }
+const decodeHtml = t => cleanHtml(t).text.replace(/\s+/g, " ");
+
+// stations the current filter needs (T("Alle") = the first group; SEARCH = a searched station)
+const SEARCH = "__search";
+let searchStation = null; // { key: SEARCH, label, stopId, stopName, all: true } - not saved
+let lineFilter = null;    // tapped line: show only this line
+const wanted = () => filter === "all" ? MAIN : filter === SEARCH ? (searchStation ? [searchStation] : [])
+  : STATIONS.filter(s => s.key === filter);
+
+// Fetches only the stations on screen, and only if their data is older than maxAge
+// (default: the refresh interval; the 1.5 s slack keeps the 15 s timer from skipping
+// a cycle). maxAge 0 = fetch now (pull to refresh). Each station is shown as soon
+// as it arrives. Resolves when all stations on screen have finished.
+function load(maxAge = REFRESH_MS - 1500) {
+  if (document.hidden) return Promise.resolve();
+  const ws = wanted();
+  for (const st of ws) {
+    const age = maxAge && isTr(st.stopId) ? Math.max(maxAge, CONFIG.transitousRefreshSeconds * 1000 - 1500) : maxAge;
+    if (inFlight.has(st.key) || Date.now() - state[st.key].updated <= age) continue;
+    const s = state[st.key];
+    const remarks = maxAge === 0 || Date.now() - (s.remarksAt || 0) > CONFIG.remarksSeconds * 1000;
+    inFlight.set(st.key, fetchStation(st, remarks).then(res => {
+      Object.assign(s, { items: res.items, error: null, updated: Date.now() });
+      if (res.warnings) Object.assign(s, { warnings: res.warnings, remarksAt: Date.now() });
+    }, err => {
+      s.error = String(err && err.message || err); // keep old data
+    }).finally(() => {
+      inFlight.delete(st.key);
+      render();
+    }));
+  }
+  return Promise.allSettled(ws.map(st => inFlight.get(st.key)).filter(Boolean));
+}
+
+// ---- polling only while the app is in the foreground (and no settings are open) ----
+const sheetOpen = () => !$("settings").hidden || !$("editor").hidden;
+function startPolling() {
+  if (pollTimer || sheetOpen()) return;
+  load();
+  pollTimer = setInterval(load, REFRESH_MS);
+}
+function stopPolling() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+document.addEventListener("visibilitychange", () => document.hidden ? stopPolling() : startPolling());
+// called by the Android activity (onResume / onPause / back button)
+window.appResumed = () => { stopPolling(); startPolling(); render(); };
+window.appPaused = stopPolling;
+// back button: closes the innermost thing first, then leaves line filter / searched station
+window.appBack = () => {
+  if (!$("searchbox").hidden) { closeSearch(); return true; }
+  if (!$("editor").hidden) { closeEditor(); return true; }
+  if (!$("settings").hidden) { closeSettings(); return true; }
+  if (lineFilter) { setLineFilter(null); return true; }
+  if (filter === SEARCH) { setFilter("all"); return true; }
+  return false;
+};
+// In a browser (no Android app around it), each of these steps gets a history entry,
+// so the phone's back button / browser back runs appBack instead of leaving the page.
+// Closing via the UI removes the entry again; removals are batched into one
+// history.go(-n), because history navigation is asynchronous.
+let backDepth = 0, pendingPops = 0, ignorePops = 0, inPop = false;
+function pushBack() {
+  if (Native) return;
+  backDepth++;
+  if (pendingPops) { pendingPops--; return; } // reuse an entry that was about to be removed
+  history.pushState({ abfahrt: backDepth }, "");
+}
+function popBack() {
+  if (Native || inPop || !backDepth) return;
+  backDepth--;
+  if (pendingPops++ === 0) setTimeout(() => {
+    const n = pendingPops; pendingPops = 0;
+    if (n) { ignorePops++; history.go(-n); }
+  }, 0);
+}
+window.addEventListener("popstate", () => {
+  if (ignorePops) { ignorePops--; return; }
+  backDepth = Math.max(0, backDepth - 1);
+  inPop = true;
+  try { appBack(); } finally { inPop = false; }
+});
+
+// ---- disruption messages ----
+// Shown: valid now, for lines currently on screen (station, directions, tapped line);
+// lift messages (category 3) only if switched on in the settings. Disruptions first.
+const STORE_LIFTS = "abfahrt-lifts";
+let noticesOpen = false;
+function activeWarnings(lines) {
+  const now = Date.now(), lifts = lsGet(STORE_LIFTS) === "1", out = new Map();
+  for (const st of wanted()) for (const w of (state[st.key].warnings || new Map()).values()) {
+    if ((w.from && w.from > now) || (w.until && w.until < now)) continue;
+    if (w.cat === 3 && !lifts) continue;
+    const shown = [...w.lines.keys()].filter(l => lines.has(l));
+    if (!shown.length) continue;
+    const m = out.get(w.id) || out.set(w.id, { ...w, lines: new Map() }).get(w.id);
+    shown.forEach(l => m.lines.set(l, w.lines.get(l)));
+  }
+  const rank = w => (w.cat === 2 ? 0 : w.cat === 1 ? 1 : 2);
+  return [...out.values()].sort((a, b) => rank(a) - rank(b) || a.prio - b.prio || b.from - a.from);
+}
+const untilFmt = new Intl.DateTimeFormat(LANG === "en" ? "en-GB" : LANG, { timeZone: CONFIG.timeZone, day: "2-digit", month: "2-digit" });
+function renderNotices(ws) {
+  const box = $("notices");
+  box.hidden = !ws.length;
+  if (!ws.length) return;
+  const lineBadges = w => [...w.lines].map(([n, l]) => badge(n, l.product, l.operator));
+  const head = el("button", "nt-head");
+  head.setAttribute("aria-expanded", noticesOpen);
+  const first = ws[0];
+  const preview = el("span", "nt-preview");
+  preview.append(...lineBadges(first), " " + (first.summary ? first.summary + ": " : "") + first.text.replace(/\n/g, " "));
+  head.append(el("span", "nt-icon", "⚠"), el("span", "nt-count", ws.length === 1 ? T("1 Meldung") : T("{0} Meldungen", ws.length)),
+              preview, el("span", "nt-arrow", noticesOpen ? "▴" : "▾"));
+  head.onclick = () => { noticesOpen = !noticesOpen; render(); };
+  box.replaceChildren(head);
+  if (!noticesOpen) return;
+  for (const w of ws) {
+    const item = el("div", "nt-item" + (w.cat === 2 ? " nt-disruption" : ""));
+    const top = el("div", "nt-top");
+    top.append(...lineBadges(w), el("b", "", w.summary || T("Hinweis")));
+    item.append(top, el("div", "nt-text", w.text));
+    if (w.links && w.links.length) {
+      const links = el("div", "nt-links");
+      for (const l of w.links) {
+        const a = el("a", "", l.label);
+        a.href = l.href; a.target = "_blank"; a.rel = "noopener";
+        links.append(a);
+      }
+      item.append(links);
+    }
+    if (w.until) item.append(el("div", "nt-until", T("gültig bis {0}", untilFmt.format(w.until))));
+    box.append(item);
+  }
+}
+
+// ---- rendering ----
+function render() {
+  const nowSec = Date.now() / 1000;
+  const items = wanted().flatMap(s => state[s.key].items)
+    .filter(i => i.ts > nowSec - 60) // drop departures that left more than a minute ago
+    .filter(i => !lineFilter || i.line === lineFilter)
+    .sort((a, b) => a.ts - b.ts || a.line.localeCompare(b.line));
+  // messages for the lines on screen; their lines get a dot on the badge
+  const notices = activeWarnings(new Set(items.map(i => i.line)));
+  const dots = new Map();
+  for (const w of notices) for (const l of w.lines.keys())
+    if (w.cat === 2 || !dots.has(l)) dots.set(l, w.cat === 2 ? "warn" : "info");
+  renderNotices(notices);
+  const rows = $("rows");
+  rows.replaceChildren();
+  const lf = $("linefilter");
+  lf.hidden = !lineFilter;
+  if (lineFilter) {
+    const shown = wanted().flatMap(s => state[s.key].items).find(i => i.line === lineFilter);
+    const all = el("button", "", T("✕ alle Linien"));
+    all.onclick = () => setLineFilter(null);
+    lf.replaceChildren(el("span", "", T("Nur")), shown ? badge(shown.line, shown.product, shown.operator) : el("b", "", lineFilter), all);
+  }
+
+  if (!items.length) {
+    const tr = el("tr");
+    let td;
+    if (!wanted().length) {
+      td = el("td", "empty", T("Noch keine Stationen."));
+      // first visit: one button straight to the station search (settings open behind it)
+      const add = el("button", "btn primary first-add", T("+ Station hinzufügen"));
+      add.onclick = () => { openSettings(); openEditor("main", null); };
+      td.append(add);
+    } else if (lineFilter && wanted().every(s => state[s.key].updated)) {
+      td = el("td", "empty", T("Gerade keine Abfahrten der Linie {0}.", lineFilter));
+    } else if (wanted().some(s => !state[s.key].updated)) { // not fetched yet (keeps retrying)
+      td = el("td", "loading", T("Fetching departures"));
+      td.append(el("span", "dot", "."), el("span", "dot", "."), el("span", "dot", "."));
+    } else {
+      td = el("td", "empty", T("Keine Abfahrten gefunden."));
+    }
+    td.colSpan = 6; tr.append(td); rows.append(tr);
+  }
+
+  items.slice(0, visible).forEach(i => {
+    const tr = el("tr", i.cancelled ? "cancelled" : "");
+    tr.dataset.line = i.line; // tap: show only this line (tap again: all lines)
+
+    const td1 = el("td");
+    const b = i.replaces ? badge(i.line, i.replaces.product, "") : badge(i.line, i.product, i.operator);
+    if (i.replaces) { // replacement bus: in the colour of the line it replaces, striped
+      const c = lineColor(i.replaces.line, i.replaces.product, "");
+      if (c) { b.style.background = c[0]; b.style.color = c[1]; }
+      b.classList.add("ev");
+    }
+    if (dots.has(i.line)) b.classList.add(dots.get(i.line));
+    td1.append(b);
+
+    const from = el("td", "stop", i.station);
+    const arrow = el("td", "arrow", "→");
+    arrow.setAttribute("aria-hidden", "true"); // decoration: screen readers skip it
+    const to = el("td", "stop");
+    to.append(el("span", "to", i.direction));
+
+    // actual departure (delay included), with the delay below it
+    const actual = el("td", "num");
+    if (i.cancelled) actual.append(el("span", "delay", T("entf.")));
+    else if (i.delay_min === null) actual.append(el("span", "delay none", "–")); // no live data for this trip
+    else actual.append(el("span", "time", i.time),
+      el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
+         i.delay_min === 0 ? T("pünktlich") : (i.delay_min > 0 ? "+" : "−") + Math.abs(i.delay_min) + " min"));
+
+    // planned departure, with the minutes left until the bus or train really leaves below it
+    const mins = Math.round((i.ts - nowSec) / 60);
+    const plan = el("td", "num");
+    plan.append(el("span", "time planned", i.planned || i.time));
+    if (!i.cancelled) plan.append(el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
+
+    tr.append(td1, from, arrow, to, actual, plan);
+    rows.append(tr);
+  });
+
+  const more = $("more");
+  more.replaceChildren();
+  if (items.length > visible) {
+    const b = el("button", "", T("Mehr anzeigen ({0})", items.length - visible));
+    b.onclick = () => { visible += PAGE; render(); };
+    more.append(b);
+  }
+  rows.onclick = ev => {
+    const tr = ev.target.closest("tr[data-line]");
+    if (tr) setLineFilter(lineFilter === tr.dataset.line ? null : tr.dataset.line);
+  };
+  if (visible > PAGE) {
+    const b = el("button", "", T("Weniger"));
+    b.onclick = () => { visible = PAGE; render(); };
+    more.append(b);
+  }
+  renderStatus();
+}
+
+function renderStatus() {
+  const s = $("status");
+  const ws = wanted().map(st => ({ st, ...state[st.key] }));
+  const errs = ws.filter(w => w.error).map(w => w.st.label);
+  const oldest = Math.min(...ws.map(w => w.updated));
+  if (!ws.length) {
+    s.className = ""; s.textContent = "";
+  } else if (errs.length === ws.length) {
+    s.className = "err"; s.textContent = T("Keine Verbindung – wiederhole …");
+  } else if (errs.length) {
+    s.className = "err"; s.textContent = T("Daten evtl. veraltet ({0}) – wiederhole …", errs.join(", "));
+  } else {
+    s.className = "";
+    s.textContent = oldest ? T("Aktualisiert vor {0} s", Math.round((Date.now() - oldest) / 1000)) : T("Lade …");
+  }
+}
+
+// ---- filters ----
+const filters = $("filters");
+function renderFilters() {
+  filters.replaceChildren();
+  const extra = STATIONS.filter(s => s.extra);
+  [{ key: "all", label: T("Alle") }, ...MAIN, ...(extra.length ? [null] : []), ...extra].forEach(s => {
+    if (!s) { filters.append(el("span", "break")); return; } // on-demand stations go on a new line
+    const b = el("button", s.extra ? "extra" : "", s.label);
+    b.dataset.f = s.key;
+    b.setAttribute("aria-pressed", s.key === filter);
+    filters.append(b);
+  });
+  if (filter === SEARCH && searchStation) { // searched station: temporary chip, tap to close
+    const b = el("button", "temp", "🔍 " + searchStation.label + "  ✕");
+    b.dataset.f = "all";
+    b.setAttribute("aria-pressed", "true");
+    b.setAttribute("aria-label", T("{0} schließen", searchStation.label));
+    filters.append(b);
+  }
+}
+function setFilter(f) {
+  const wasSearch = filter === SEARCH;
+  if (f !== filter && lineFilter) setLineFilter(null, true);
+  filter = f; visible = PAGE;
+  if (wasSearch && f !== SEARCH) popBack();
+  renderFilters();
+  render();
+  load(REFRESH_MS); // cached data younger than 15 s is reused, older data is fetched now
+}
+filters.addEventListener("click", ev => {
+  const b = ev.target.closest("button"); if (!b) return;
+  setFilter(b.dataset.f);
+});
+function setLineFilter(line, quiet) {
+  if (line && !lineFilter) pushBack();
+  else if (!line && lineFilter) popBack();
+  lineFilter = line; visible = PAGE;
+  noticesOpen = !!line; // a tapped line shows its messages right away
+  if (!quiet) { render(); window.scrollTo(0, 0); }
+}
+
+// (Re)builds everything that depends on the station list.
+function applyStations() {
+  MAIN = groups.main.map(s => ({ ...s, extra: false }));
+  STATIONS = [...MAIN, ...groups.extra.map(s => ({ ...s, extra: true }))];
+  for (const st of STATIONS) {
+    const sig = JSON.stringify([st.stopId, st.sel]);
+    if (!state[st.key] || state[st.key].sig !== sig) state[st.key] = { items: [], warnings: new Map(), remarksAt: 0, error: null, updated: 0, sig };
+    else state[st.key].items.forEach(i => { i.station = st.label; });
+  }
+  for (const k of Object.keys(state)) if (k !== SEARCH && !STATIONS.some(s => s.key === k)) delete state[k];
+  if (filter !== "all" && !state[filter]) filter = "all";
+  renderFilters();
+  // the app fetches these right at the next start, before this page has loaded
+  try {
+    if (Native) Native.setStartupUrls(JSON.stringify(MAIN.flatMap(st => plan(st).flatMap(q => isTr(st.stopId) ? trUrls(st, q) : [queryUrl(st, q, CONFIG.apis[0], true)]))));
+  } catch (e) {}
+}
+function saveStations() {
+  lsSet(STORE_STATIONS, JSON.stringify(groups));
+  applyStations();
+  render();
+}
+
+// ---- pull to refresh: at the top of the page, pull down by 1/5 of the screen ----
+const ptr = $("ptr");
+const ptrArc = ptr.querySelector(".arc");
+const ARC_LEN = 2 * Math.PI * 9; // circumference of the ring (r = 9)
+let pullStart = null, pullDist = 0, refreshing = false;
+function setPull(dist) {
+  const p = Math.min(1, dist / (window.innerHeight / 5));
+  ptr.style.transform = "translate(-50%," + (Math.min(dist * 0.5, 70) - 50) + "px) rotate(" + p * 270 + "deg)";
+  ptr.style.opacity = Math.min(1, p * 2);
+  ptrArc.style.strokeDashoffset = ARC_LEN * (1 - p);
+  ptr.classList.toggle("ready", p >= 1);
+}
+function resetPull() {
+  ptr.classList.add("back");
+  ptr.style.transform = ""; ptr.style.opacity = "";
+  setTimeout(() => ptr.classList.remove("back", "spin", "ready"), 250);
+}
+document.addEventListener("touchstart", e => {
+  pullStart = !refreshing && !sheetOpen() && $("searchbox").hidden && window.scrollY <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null;
+  pullDist = 0;
+}, { passive: true });
+document.addEventListener("touchmove", e => {
+  if (pullStart === null) return;
+  pullDist = e.touches[0].clientY - pullStart;
+  if (pullDist <= 0 || window.scrollY > 0) { pullDist = 0; setPull(0); return; }
+  e.preventDefault(); // no page scroll / stretch while pulling
+  setPull(pullDist);
+}, { passive: false });
+document.addEventListener("touchend", () => {
+  if (pullStart === null) return;
+  pullStart = null;
+  if (pullDist < window.innerHeight / 5) { resetPull(); return; }
+  refreshing = true;
+  ptr.classList.add("spin");
+  ptr.style.transform = "translate(-50%,20px)";
+  ptrArc.style.strokeDashoffset = ARC_LEN * 0.7;
+  const minSpin = new Promise(r => setTimeout(r, 500)); // so a fast reply still shows the spinner
+  Promise.all([load(0), minSpin]).then(() => { refreshing = false; resetPull(); });
+});
+document.addEventListener("touchcancel", () => { pullStart = null; if (!refreshing) resetPull(); });
+
+// ---- background picture (off at first, remembered on this phone) ----
+const bgCheck = $("bgcheck");
+function bgUrl() { return lsGet(STORE_BG_IMG); }
+function setBg(on) {
+  const bg = $("bg");
+  on = on && !!bgUrl(); // no built-in picture in this app
+  bgCheck.parentNode.hidden = !bgUrl();
+  if (on) bg.style.backgroundImage = "url('" + bgUrl() + "')";
+  document.body.classList.toggle("has-bg", on);
+  bgCheck.checked = on;
+  lsSet(STORE_BG, on ? "1" : "0");
+}
+bgCheck.addEventListener("change", () => setBg(bgCheck.checked));
+setBg(lsGet(STORE_BG) === "1");
+
+// A picked photo is scaled down to the screen height (it is shown like the built-in
+// one: filling the height) and stored on the phone, so the original may be deleted.
+async function useBgFile(file) {
+  const info = $("bginfo");
+  info.className = "hint"; info.textContent = T("Bild wird verarbeitet …");
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const targetH = Math.min(2400, Math.round(screen.height * (window.devicePixelRatio || 1)));
+    const scale = Math.min(1, targetH / img.naturalHeight, 4000 / img.naturalWidth);
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    let data = c.toDataURL("image/jpeg", 0.85);
+    if (!lsSet(STORE_BG_IMG, data)) { data = c.toDataURL("image/jpeg", 0.6); if (!lsSet(STORE_BG_IMG, data)) throw new Error(T("zu groß")); }
+    setBg(true);
+    renderBgInfo();
+  } catch (e) {
+    info.className = "hint err"; info.textContent = T("Bild konnte nicht geladen werden ({0}).", e.message || e);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function renderBgInfo() {
+  const info = $("bginfo");
+  info.className = "hint";
+  info.textContent = lsGet(STORE_BG_IMG) ? T("Eigenes Bild aktiv.") : T("Kein Bild ausgewählt.");
+  $("bgreset").disabled = !lsGet(STORE_BG_IMG);
+}
+$("bgpick").onclick = () => $("bgfile").click();
+$("bgfile").onchange = e => { const f = e.target.files[0]; e.target.value = ""; if (f) useBgFile(f); };
+$("bgreset").onclick = () => { lsSet(STORE_BG_IMG, null); setBg(false); renderBgInfo(); };
+
+// ---- settings: station groups ----
+function openSettings() {
+  pushBack();
+  stopPolling();
+  renderGroups();
+  renderBgInfo();
+  $("settings").hidden = false;
+  $("settings").scrollTop = 0;
+}
+function closeSettings() {
+  popBack();
+  $("settings").hidden = true;
+  startPolling();
+  render();
+}
+$("setbtn").onclick = openSettings;
+for (const [k, label] of Object.entries(LANGS)) {
+  const b = el("button", "", label);
+  b.setAttribute("aria-pressed", k === LANG);
+  b.onclick = () => { lsSet(STORE_LANG, k); location.reload(); };
+  $("langs").append(b);
+}
+document.querySelectorAll("#settings [data-close]").forEach(b => b.onclick = closeSettings);
+
+// "S45, S46, S8 → über Schöneweide · U7" (lines with the same directions are grouped)
+function selSummary(st) {
+  const byDir = new Map();
+  for (const s of st.sel) {
+    const dir = s.dirs ? " → " + s.dirs.map(d => d.dests[0] ? shortName(d.dests[0]) : T("über {0}", shortName(d.name))).join(", ") : "";
+    byDir.set(dir, [...(byDir.get(dir) || []), s.line]);
+  }
+  return [...byDir].map(([dir, lines]) => lines.join(", ") + dir).join(" · ");
+}
+function renderGroups() {
+  for (const g of ["main", "extra"]) {
+    const box = $("grp-" + g);
+    box.replaceChildren();
+    const list = groups[g];
+    if (!list.length) box.append(el("div", "st-empty", T("Keine Stationen.")));
+    list.forEach((st, i) => {
+      const row = el("div", "st-row");
+      const info = el("div", "st-info");
+      info.append(el("div", "st-name", st.label), el("div", "st-sum", selSummary(st)));
+      const other = g === "main" ? "extra" : "main";
+      const btn = (txt, title, fn, disabled) => {
+        const b = el("button", "iconbtn", txt); b.title = title; b.setAttribute("aria-label", title);
+        b.disabled = !!disabled; b.onclick = fn; return b;
+      };
+      row.append(info,
+        btn("↑", T("Nach oben"), () => { list.splice(i - 1, 0, list.splice(i, 1)[0]); saveStations(); renderGroups(); }, i === 0),
+        btn("↓", T("Nach unten"), () => { list.splice(i + 1, 0, list.splice(i, 1)[0]); saveStations(); renderGroups(); }, i === list.length - 1),
+        btn("⇅", g === "main" ? T("Auf Abruf verschieben") : T("Unter „Alle“ verschieben"),
+            () => { groups[other].push(list.splice(i, 1)[0]); saveStations(); renderGroups(); },
+            groups[other].length >= CONFIG.maxPerGroup),
+        btn("✎", T("Bearbeiten"), () => openEditor(g, i)),
+        btn("🗑", T("Löschen"), () => {
+          if (!confirm(T("„{0}“ löschen?", st.label))) return;
+          list.splice(i, 1); saveStations(); renderGroups();
+        }));
+      box.append(row);
+    });
+    if (list.length < CONFIG.maxPerGroup) {
+      const add = el("button", "st-add", T("+ Station hinzufügen"));
+      add.onclick = () => openEditor(g, null);
+      box.append(add);
+    } else {
+      box.append(el("div", "st-empty", T("Maximal {0} Stationen.", CONFIG.maxPerGroup)));
+    }
+  }
+}
+$("streset").onclick = () => {
+  if (!confirm(T("Alle Stationen löschen?"))) return;
+  groups = JSON.parse(JSON.stringify(DEFAULT_STATIONS));
+  saveStations(); renderGroups();
+};
+
+// ---- station editor ----
+let ed = null; // { group, index, draft, lines, auto label?, search seq }
+function openEditor(group, index) {
+  const st = index === null ? null : groups[group][index];
+  ed = { group, index, stopId: st ? st.stopId : null, stopName: st ? st.stopName : "", at: st ? st.at : undefined,
+         keep: st ? st.sel : [], lines: null, autoLabel: !st, seq: 0, discoverSeq: 0 };
+  $("ed-title").textContent = st ? T("Station bearbeiten") : T("Station hinzufügen");
+  $("ed-search").value = st ? shortName(st.stopName) : "";
+  $("ed-label").value = st ? st.label : "";
+  $("ed-suggest").replaceChildren();
+  $("ed-err").textContent = "";
+  $("ed-lines").replaceChildren();
+  pushBack();
+  $("editor").hidden = false;
+  $("editor").scrollTop = 0;
+  if (st) discover(st.stopId);
+  else setTimeout(() => $("ed-search").focus(), 50);
+}
+function closeEditor() {
+  popBack();
+  if (ed && ed.ctrl) ed.ctrl.abort();
+  ed = null;
+  $("editor").hidden = true;
+}
+document.querySelectorAll("#editor [data-close]").forEach(b => b.onclick = closeEditor);
+$("ed-label").oninput = () => { if (ed) ed.autoLabel = false; };
+
+// autocomplete
+let searchTimer = null;
+$("ed-search").oninput = () => {
+  clearTimeout(searchTimer);
+  const text = $("ed-search").value.trim();
+  if (text.length < 2) { $("ed-suggest").replaceChildren(); return; }
+  searchTimer = setTimeout(() => search(text), 250);
+};
+const PRODUCT_SHORT = { suburban: T("S-Bahn"), subway: T("Metro"), tram: T("Stadtbahn"), bus: T("Bus"), regional: T("Zug"), express: T("Fernzug"), ferry: T("Fähre") };
+const STORE_REGION = "abfahrt-region";
+let region = REGIONS.find(r => r.key === lsGet(STORE_REGION)) || REGIONS[0];
+async function findStops(text) { // autocomplete: stops of the chosen area matching the typed text
+  if (!region.vbb) return trStops(text, region);
+  const res = await apiJson("/locations", { query: text, results: region.only ? 40 : 8, poi: "false", addresses: "false",
+                                            fuzzy: "true", linesOfStops: "false", pretty: "false" });
+  return res.filter(l => l.type === "stop" || l.type === "station")
+            .filter(l => !region.only || ((l.ids || {}).ifopt || "").startsWith(region.only)).slice(0, 8)
+            .map(l => ({ id: l.id, name: l.name, products: l.products || {} }));
+}
+function renderRegions() { // the area buttons in the search and in the station editor
+  for (const box of document.querySelectorAll("[data-regions]")) {
+    box.hidden = REGIONS.length < 2;
+    box.replaceChildren(...REGIONS.map(r => {
+      const b = el("button", "", r.label);
+      b.type = "button";
+      b.setAttribute("aria-pressed", r === region);
+      b.onpointerdown = e => e.preventDefault(); // keep the keyboard open
+      b.onclick = () => {
+        region = r; lsSet(STORE_REGION, r.key); renderRegions();
+        const input = box.closest("#editor") ? $("ed-search") : $("q");
+        input.dispatchEvent(new Event("input")); // search again in the new area
+      };
+      return b;
+    }));
+  }
+}
+renderRegions();
+function stopItem(loc, onPick, recent) {
+  const li = el("li");
+  const name = el("span", "");
+  if (recent) name.append(el("span", "recent", "🕘"));
+  name.append(loc.name);
+  if (loc.distance != null) name.append(el("span", "dist", loc.distance < 1000 ? loc.distance + " m"
+    : (loc.distance / 1000).toLocaleString(LANG, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " km"));
+  const prods = Object.entries(loc.products || {}).filter(([, v]) => v).map(([k]) => PRODUCT_SHORT[k] || k).join(", ");
+  li.append(name, el("span", "prods", prods));
+  li.onclick = async () => onPick(await trGather(loc));
+  return li;
+}
+async function search(text) {
+  if (!ed) return;
+  const seq = ++ed.seq;
+  let res;
+  try { res = await findStops(text); }
+  catch (e) { if (ed && seq === ed.seq) $("ed-err").textContent = T("Suche fehlgeschlagen – Verbindung prüfen."); return; }
+  if (!ed || seq !== ed.seq) return; // a newer search is running
+  $("ed-err").textContent = "";
+  const ul = $("ed-suggest");
+  ul.replaceChildren(...res.map(loc => stopItem(loc, pickStop)));
+  if (!ul.children.length) ul.append(el("li", "", T("Nichts gefunden.")));
+}
+function pickStop(loc) {
+  if (!ed) return;
+  ed.stopId = loc.id;
+  ed.stopName = loc.name;
+  ed.at = loc.at;
+  ed.keep = [];
+  $("ed-search").value = shortName(loc.name);
+  $("ed-suggest").replaceChildren();
+  if (ed.autoLabel || !$("ed-label").value.trim()) { $("ed-label").value = shortName(loc.name).slice(0, 18); ed.autoLabel = true; }
+  $("ed-search").blur();
+  discover(loc.id);
+}
+
+// Which lines leave from the stop, and in which directions? Departures of the next
+// 2 hours give lines and destinations; one trip per destination tells the next stop,
+// which is what a direction is filtered on later (destinations of the same direction
+// are merged, e.g. U8 Wittenau and U8 Paracelsus-Bad).
+async function discover(stopId) {
+  const seq = ++ed.discoverSeq;
+  if (ed.ctrl) ed.ctrl.abort();
+  const ctrl = ed.ctrl = new AbortController();
+  const box = $("ed-lines");
+  const msg = text => {
+    const p = el("p", "loading", text);
+    p.append(el("span", "dot", "."), el("span", "dot", "."), el("span", "dot", "."));
+    box.replaceChildren(p);
+  };
+  msg(T("Linien werden geladen"));
+  const base = CONFIG.apis[0];
+  const qs = p => "?" + new URLSearchParams(p);
+  const tr = isTr(stopId);
+  let deps = [], stopLines = [];
+  try {
+    if (tr) deps = await trFetch({ stopId }, { all: true, wide: true });
+    else {
+    const [d, s] = await Promise.all([
+      fetchJson(base + "/stops/" + stopId + "/departures" + qs({ duration: 120, results: 300, remarks: "false",
+        pretty: "false", includeRelatedStations: "false", language: "de" }), ctrl.signal),
+      fetchJson(base + "/stops/" + stopId + qs({ linesOfStops: "true", pretty: "false" }), ctrl.signal).catch(() => ({})),
+    ]);
+    deps = Array.isArray(d) ? d : (d.departures || []);
+    stopLines = s.lines || [];
+    }
+  } catch (e) {
+    if (seq !== (ed && ed.discoverSeq)) return;
+    box.replaceChildren(el("p", "hint err", T("Linien konnten nicht geladen werden – Verbindung prüfen.")));
+    const retry = el("button", "btn", T("Nochmal versuchen")); retry.onclick = () => discover(stopId);
+    box.append(retry);
+    return;
+  }
+  if (!ed || seq !== ed.discoverSeq) return;
+
+  // line -> { product, dests: Map(dest -> sample departure) }
+  const lines = new Map();
+  const lineOf = (name, product, operator) => lines.get(name) ||
+    lines.set(name, { name, product, operator: operator || "", dests: new Map(), dirs: [] }).get(name);
+  for (const d of deps) {
+    if (!d.line || !d.line.name || !d.tripId) continue;
+    const L = lineOf(d.line.name, d.line.product, d.line.operator && d.line.operator.name);
+    if (!L.dests.has(d.direction)) L.dests.set(d.direction, d);
+  }
+  for (const l of stopLines) if (l.name) lineOf(l.name, l.product, l.operator && l.operator.name);
+
+  const jobs = [];
+  for (const L of lines.values()) for (const [dest, d] of L.dests) jobs.push({ L, dest, d });
+  let done = 0;
+  msg(T("Richtungen werden ermittelt ({0})", "0/" + jobs.length));
+  const worker = async () => {
+    for (let job; (job = jobs.shift()); ) {
+      job.next = null;
+      const dirId = job.d.directionId;
+      if (!tr) try {
+        const t = await fetchJson(base + "/trips/" + encodeURIComponent(job.d.tripId) + qs({ stopovers: "true",
+          remarks: "false", polyline: "false", pretty: "false", language: "de" }), ctrl.signal);
+        const so = (t.trip || t).stopovers || [];
+        let i = so.findIndex(s => s.stop && s.stop.id === job.d.stop.id);
+        if (i < 0) i = so.findIndex(s => s.plannedDeparture === job.d.plannedWhen);
+        if (i >= 0 && so[i + 1]) job.next = so[i + 1].stop;
+      } catch (e) { if (ctrl.signal.aborted) return; }
+      const { L, dest } = job;
+      const key = job.next ? job.next.id : tr && dirId != null ? "dir:" + dirId : "dest:" + dest;
+      let dir = L.dirs.find(x => x.key === key);
+      if (!dir) L.dirs.push(dir = { key, via: job.next ? job.next.id : key.startsWith("dir:") ? key : null, name: job.next ? job.next.name : "", dests: [] });
+      dir.dests.push(dest);
+      done++;
+      if (ed && seq === ed.discoverSeq) msg(T("Richtungen werden ermittelt ({0})", done + "/" + (done + jobs.length)));
+    }
+  };
+  await Promise.all([0, 1, 2, 3, 4].map(worker));
+  if (!ed || seq !== ed.discoverSeq) return;
+
+  // keep saved choices that were not seen now (e.g. a line not running at the moment)
+  for (const s of ed.keep) {
+    const L = lineOf(s.line, s.product);
+    for (const d of s.dirs || []) {
+      const key = d.via || "dest:" + d.dests[0];
+      if (!L.dirs.some(x => x.key === key || (d.via && x.via === d.via))) L.dirs.push({ key, via: d.via, name: d.name, dests: d.dests.slice() });
+    }
+  }
+  const order = p => { const i = ALL_PRODUCTS.indexOf(p); return i < 0 ? 99 : i; };
+  ed.lines = [...lines.values()].sort((a, b) => order(a.product) - order(b.product) ||
+    a.name.localeCompare(b.name, LANG, { numeric: true }));
+  ed.lines.forEach(L => L.dirs.sort((a, b) => a.dests.join().localeCompare(b.dests.join(), LANG)));
+  renderLines();
+}
+
+function renderLines() {
+  const box = $("ed-lines");
+  box.replaceChildren();
+  if (!ed.lines.length) { box.append(el("p", "hint", T("Keine Linien gefunden."))); return; }
+  box.append(el("p", "hint", T("Linien und Richtungen auswählen, die angezeigt werden sollen.")));
+  const kept = new Map(ed.keep.map(s => [s.line, s]));
+  for (const L of ed.lines) {
+    const card = el("div", "line-card");
+    const head = el("label", "chk");
+    const lc = el("input"); lc.type = "checkbox";
+    head.append(lc, badge(L.name, L.product, L.operator));
+    if (!L.dests.size && !L.dirs.length) head.append(el("span", "hint", T("zurzeit keine Abfahrten – alle Richtungen")));
+    card.append(head);
+    const k = kept.get(L.name);
+    const boxes = [];
+    if (L.dirs.length) {
+      const dirsBox = el("div", "dirs");
+      for (const d of L.dirs) {
+        const row = el("label", "chk");
+        const c = el("input"); c.type = "checkbox";
+        c.checked = !!k && (!k.dirs || k.dirs.some(x => (x.via && x.via === d.via) || (!x.via && x.dests.some(z => d.dests.includes(z)))));
+        const t = el("span", "dir-text", "→ " + d.dests.join(" / "));
+        if (d.name) t.append(el("small", "", T("nächster Halt: {0}", shortName(d.name))));
+        row.append(c, t);
+        dirsBox.append(row);
+        boxes.push({ c, d });
+        c.onchange = () => sync();
+      }
+      card.append(dirsBox);
+    }
+    const sync = () => {
+      const n = boxes.filter(b => b.c.checked).length;
+      lc.checked = boxes.length ? n > 0 : lc.checked;
+      lc.indeterminate = n > 0 && n < boxes.length;
+    };
+    lc.checked = !!k;
+    sync();
+    lc.onchange = () => { boxes.forEach(b => b.c.checked = lc.checked); sync(); };
+    L.ui = { lc, boxes };
+    box.append(card);
+  }
+}
+
+$("ed-save").onclick = () => {
+  const err = $("ed-err");
+  if (!ed || !ed.stopId) { err.textContent = T("Bitte zuerst eine Haltestelle auswählen."); return; }
+  if (!ed.lines) { err.textContent = T("Linien werden noch geladen …"); return; }
+  const sel = [];
+  for (const L of ed.lines) {
+    const { lc, boxes } = L.ui;
+    const on = boxes.filter(b => b.c.checked);
+    if (boxes.length ? !on.length : !lc.checked) continue;
+    sel.push({ line: L.name, product: L.product,
+               dirs: on.length === boxes.length ? null : on.map(b => ({ via: b.d.via, name: b.d.name, dests: b.d.dests })) });
+  }
+  if (!sel.length) { err.textContent = T("Bitte mindestens eine Linie auswählen."); return; }
+  const label = $("ed-label").value.trim() || shortName(ed.stopName);
+  const list = groups[ed.group];
+  const old = ed.index === null ? null : list[ed.index];
+  const st = { key: old ? old.key : "s" + Date.now().toString(36), label, stopId: ed.stopId, stopName: ed.stopName, sel };
+  if (ed.at) st.at = ed.at;
+  if (old) list[ed.index] = st; else list.push(st);
+  saveStations();
+  closeEditor();
+  renderGroups();
+};
+
+// ---- station search (magnifier) ----
+// Shows all departures at any stop without saving it. Stops searched before are kept
+// (newest first, max. 10) and offered first.
+const STORE_RECENT = "abfahrt-recent";
+const norm = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss");
+function recentStops() { try { return JSON.parse(lsGet(STORE_RECENT)) || []; } catch (e) { return []; } }
+let qTimer = null, qSeq = 0;
+function openSearch() {
+  pushBack();
+  $("searchbox").hidden = false;
+  $("searchbox").parentNode.classList.add("searching");
+  $("q").value = "";
+  $("q-map").hidden = true;
+  showSuggestions("", []);
+  $("q").focus();
+}
+function closeSearch(keepEntry) {
+  if (!keepEntry) popBack();
+  qSeq++;
+  clearTimeout(qTimer);
+  $("searchbox").hidden = true;
+  $("searchbox").parentNode.classList.remove("searching");
+  $("q").blur();
+  $("q-suggest").replaceChildren();
+  $("q-map").hidden = true;
+}
+function showSuggestions(text, found, failed) {
+  const t = norm(text).trim();
+  const recent = recentStops().filter(r => !t || norm(r.name).includes(t) || norm(shortName(r.name)).includes(t));
+  const ids = new Set(recent.map(r => r.id.split("|")[0]));
+  const ul = $("q-suggest");
+  ul.replaceChildren(...recent.map(r => stopItem(r, showStop, true)),
+                     ...found.filter(l => !ids.has(l.id.split("|")[0])).map(l => stopItem(l, showStop)));
+  if (failed && !ul.children.length) ul.append(el("li", "", T("Suche fehlgeschlagen – Verbindung prüfen.")));
+  else if (t.length >= 2 && !ul.children.length && found.done) ul.append(el("li", "", T("Nichts gefunden.")));
+}
+$("searchbtn").onclick = openSearch;
+$("q-close").onclick = closeSearch;
+$("q").oninput = () => {
+  clearTimeout(qTimer);
+  const text = $("q").value;
+  const seq = ++qSeq;
+  $("q-map").hidden = true; // typing leaves the "nearby" view
+  showSuggestions(text, []); // searched-before stops show at once
+  if (text.trim().length < 2) return;
+  qTimer = setTimeout(async () => {
+    let found = [], failed = false;
+    try { found = await findStops(text.trim()); found.done = true; } catch (e) { failed = true; }
+    if (seq === qSeq && !$("searchbox").hidden) showSuggestions(text, found, failed);
+  }, 200);
+};
+$("q").onkeydown = e => { if (e.key === "Escape") closeSearch(); };
+
+// ---- stations nearby (location button) ----
+// The app asks Android for the position (AbfahrtNative.locate -> __located); a browser
+// can only do it on https or localhost, so the button is hidden on the Pi's http page.
+const canLocate = Native ? typeof Native.locate === "function" : !!(navigator.geolocation && window.isSecureContext);
+$("locbtn").hidden = !canLocate;
+let locWaiting = null;
+const LOC_ERRORS = {
+  denied: T("Kein Zugriff auf den Standort – in den App-Einstellungen erlauben."),
+  off: T("Standort ist ausgeschaltet."),
+  timeout: T("Standort konnte nicht bestimmt werden."),
+};
+window.__located = (lat, lon, acc, err) => { const f = locWaiting; locWaiting = null; if (f) f({ lat, lon, acc, err }); };
+function getPosition() {
+  if (Native) return new Promise(res => { locWaiting = res; Native.locate(); });
+  return new Promise(res => navigator.geolocation.getCurrentPosition(
+    p => res({ lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }),
+    e => res({ err: e.code === 1 ? "denied" : "timeout" }),
+    { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }));
+}
+async function openNearby() {
+  openSearch();
+  $("q").blur(); // no keyboard: the list is what matters here
+  const seq = ++qSeq;
+  const ul = $("q-suggest");
+  const note = t => ul.replaceChildren(el("li", "note", t));
+  note(T("📍 Standort wird bestimmt…"));
+  const pos = await getPosition();
+  if (seq !== qSeq || $("searchbox").hidden) return; // closed or typed meanwhile
+  if (pos.lat == null) { note(LOC_ERRORS[pos.err] || LOC_ERRORS.timeout); return; }
+  note(T("📍 Haltestellen in der Nähe werden gesucht…"));
+  const mapReady = showMap(pos, seq);
+  let stops;
+  try {
+    if (!inBox([pos.lat, pos.lon], VBB_BOX)) stops = await trNearby(pos);
+    else stops = (await apiJson("/locations/nearby", { latitude: pos.lat.toFixed(5), longitude: pos.lon.toFixed(5),
+      results: 10, distance: 2000, poi: "false", linesOfStops: "false", pretty: "false" }))
+      .filter(l => l.type === "stop" || l.type === "station")
+      .map(l => ({ id: l.id, name: l.name, products: l.products || {}, distance: l.distance,
+                   at: l.location ? [l.location.latitude, l.location.longitude] : null }));
+  } catch (e) {
+    if (seq === qSeq) note(T("Suche fehlgeschlagen – Verbindung prüfen."));
+    return;
+  }
+  if (seq !== qSeq || $("searchbox").hidden) return;
+  ul.replaceChildren(...stops.map(l => stopItem(l, showStop)));
+  mapReady.then(ok => { if (ok && seq === qSeq) mapStops(pos, stops); });
+  if (!stops.length) note(T("Keine Haltestelle im Umkreis von 2 km."));
+  if (pos.acc > 500) ul.append(el("li", "note", T("Standort ungenau (±{0} km) – für genaue Werte in den App-Einstellungen „Genauen Standort“ erlauben.", Math.round(pos.acc / 100) / 10)));
+}
+$("locbtn").onclick = openNearby;
+
+// Map above the list: Leaflet (web/leaflet.js) with OpenStreetMap's standard tiles, darkened
+// in the style sheet (.leaflet-tile-pane). Loaded on first use; without Leaflet: list only.
+// No key needed, but the rules apply: https://operations.osmfoundation.org/policies/tiles/
+// (this exact address, visible credit, referrer sent, no bulk or offline downloads).
+let map = null, mapLayer = null, mapLib = null;
+function loadMapLib() {
+  const add = (tag, props) => new Promise((res, rej) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.onload = res; e.onerror = rej;
+    document.head.append(e);
+  });
+  return mapLib = mapLib || Promise.all([add("link", { rel: "stylesheet", href: "leaflet.css" }),
+                                         add("script", { src: "leaflet.js" })])
+    .then(() => { if (!window.L) throw new Error("no map"); })
+    .catch(e => { mapLib = null; throw e; });
+}
+async function showMap(pos, seq) {
+  try { await loadMapLib(); } catch (e) { return false; }
+  if (seq !== qSeq || $("searchbox").hidden) return false;
+  $("q-map").hidden = false;
+  if (!map) {
+    map = L.map("q-map", { zoomControl: false });
+    map.attributionControl.setPrefix(false);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+    }).addTo(map);
+  }
+  map.invalidateSize();
+  if (mapLayer) mapLayer.remove();
+  mapLayer = L.layerGroup().addTo(map);
+  const me = [pos.lat, pos.lon];
+  map.setView(me, 16);
+  if (pos.acc > 30 && pos.acc < 5000)
+    L.circle(me, { radius: pos.acc, color: "#3d8bff", weight: 1, fillOpacity: .12, interactive: false }).addTo(mapLayer);
+  L.circleMarker(me, { radius: 7, color: "#fff", weight: 2, fillColor: "#3d8bff", fillOpacity: 1, interactive: false }).addTo(mapLayer);
+  return true;
+}
+function mapStops(pos, stops) {
+  const pts = [[pos.lat, pos.lon]];
+  stops.forEach((s, i) => {
+    if (!s.at) return;
+    const html = '<span class="dot"></span><b></b>';
+    const m = L.marker(s.at, { icon: L.divIcon({ className: "stopmark", html, iconSize: null, iconAnchor: [8, 8] }),
+                               title: s.name, keyboard: false }).addTo(mapLayer);
+    m.getElement().querySelector("b").textContent = shortName(s.name);
+    m.on("click", async () => showStop(await trGather(s)));
+    if (i < 5) pts.push(s.at); // zoom to you and the nearest five
+  });
+  if (pts.length > 1) map.fitBounds(pts, { padding: [24, 24], maxZoom: 17 });
+}
+function showStop(loc) {
+  lsSet(STORE_RECENT, JSON.stringify([{ id: loc.id, name: loc.name, products: loc.products || {}, ...(loc.at ? { at: loc.at } : {}) },
+                                      ...recentStops().filter(r => r.id.split("|")[0] !== loc.id.split("|")[0])].slice(0, 10)));
+  closeSearch(filter !== SEARCH); // the search field's back entry now belongs to the searched station
+  if (!searchStation || searchStation.stopId !== loc.id) {
+    searchStation = { key: SEARCH, label: shortName(loc.name), stopId: loc.id, stopName: loc.name, at: loc.at, all: true };
+    state[SEARCH] = { items: [], warnings: new Map(), remarksAt: 0, error: null, updated: 0 };
+  }
+  if (lineFilter) setLineFilter(null, true);
+  filter = SEARCH; visible = PAGE;
+  renderFilters();
+  render();
+  window.scrollTo(0, 0);
+  load(REFRESH_MS);
+}
+
+applyStations();
+render();
+startPolling();
+setInterval(renderStatus, 1000);
+setInterval(render, 30000); // keep "in x min" fresh between fetches
+</script>
+</body>
+</html>
