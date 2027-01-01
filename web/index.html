@@ -703,8 +703,10 @@ async function trGather(loc) {
     return { ...loc, id: all.id, products: all.products };
   } catch (e) { return loc; }
 }
+// Privacy: Transitous only gets the position rounded to three decimals (roughly 100 m), which is
+// enough to find stops. The distances shown are worked out here, on the phone, from the exact one.
 async function trNearby(pos) {
-  const res = await fetchJson(CONFIG.transitous + "/v1/reverse-geocode?" + new URLSearchParams({ place: pos.lat.toFixed(5) + "," + pos.lon.toFixed(5),
+  const res = await fetchJson(CONFIG.transitous + "/v1/reverse-geocode?" + new URLSearchParams({ place: pos.lat.toFixed(3) + "," + pos.lon.toFixed(3),
     type: "STOP", numResults: 20, language: LANG }));
   return trMerge(res.map(trStop).filter(l => Object.keys(l.products).length && trKeep(l)))
     .map(l => ({ ...l, distance: metres([pos.lat, pos.lon], l.at) })).sort((a, b) => a.distance - b.distance).slice(0, 10);
