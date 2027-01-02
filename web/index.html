@@ -48,6 +48,8 @@
     -webkit-tap-highlight-color: transparent;
   }
   .clock { text-align: center; font-size: 3rem; font-weight: 700; letter-spacing: .04em; font-variant-numeric: tabular-nums; padding: 10px 0 6px; }
+  .zone { text-align: center; color: var(--amber); font-size: .85rem; margin-top: -4px; }
+  .zone[hidden] { display: none; }
   header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 12px; }
   .filters { display: flex; flex-wrap: wrap; gap: 6px; }
   .filters button {
@@ -76,6 +78,7 @@
     display: inline-block; min-width: 52px; text-align: center; padding: 4px 8px; border-radius: 6px;
     font-weight: 700; font-size: .9rem; color: #fff; background: #5b6572;
   }
+  .badge.long { font-size: .66rem; max-width: 100%; overflow-wrap: anywhere; }
   .badge.bus { background: #a5027d; }
   .badge.suburban { background: #008d4f; }
 
@@ -340,6 +343,8 @@
   </div>
 </div>
 
+<div class="zone" id="zone" hidden></div>
+
 <header>
   <div class="filters" id="filters"></div>
 </header>
@@ -460,7 +465,7 @@ const CONFIG = {
   transitousRefreshSeconds: 30, // go easy on it
 };
 // Search areas, chosen with the buttons in the search. Everything comes from Transitous, which
-// covers both countries, so a new city only needs a line here (or none: "Deutschland" finds all).
+// covers many countries, so a new city only needs a line here (or none: "Überall" finds all).
 // near: [latitude, longitude] searched around first, bias: how strongly; box: [south, north,
 // west, east], stops outside are left out; more: town added to the text when little is found.
 const REGIONS = [
@@ -468,7 +473,11 @@ const REGIONS = [
   { key: "hh", country: "de", label: "Hamburg", near: [53.55, 10.0], bias: 20, box: [53.2, 54.0, 9.2, 10.8], more: ["Hamburg"] },
   { key: "be", country: "de", label: "Berlin", near: [52.52, 13.4], bias: 20, box: [52.1, 52.95, 12.6, 14.1], more: ["Berlin"] },
   { key: "de", country: "de", label: T("Deutschland"), near: [51.2, 10.4], bias: 1, box: [47.2, 55.1, 5.8, 15.1] },
+  { key: "all", country: null, label: T("Überall"), near: [50, 10], bias: 1, box: [-90, 90, -180, 180] },
 ];
+// Denmark shows everything, as it always did. All other countries: city and regional transport
+// only, and a few more kinds of vehicles. (Stations saved long ago have no country: Denmark.)
+const isAbroad = x => !!x.country && x.country !== "dk";
 const VBB_BOX = [0, 0, 0, 0]; // never: everything comes from Transitous
 const ALL_PRODUCTS = ["suburban", "subway", "tram", "bus", "ferry", "express", "regional"];
 
@@ -508,15 +517,29 @@ let visible = PAGE;
 let pollTimer = null;
 const inFlight = new Map(); // station key -> running fetch
 
-const clockFmt = new Intl.DateTimeFormat("de-DE", {
-  timeZone: CONFIG.timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
-});
-const hmFmt = new Intl.DateTimeFormat("de-DE", {
-  timeZone: CONFIG.timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23"
-});
-function tickClock() { document.getElementById("clock").textContent = clockFmt.format(new Date()); }
-tickClock();
-setInterval(tickClock, 1000);
+// Times are shown in the local time of the stop. zoneTime(ms, zone) -> "07:05"
+const zoneFmts = new Map();
+function zoneTime(ms, zone = CONFIG.timeZone, seconds = false) {
+  const key = zone + seconds;
+  if (!zoneFmts.has(key)) zoneFmts.set(key, new Intl.DateTimeFormat("de-DE", { timeZone: zone, hour: "2-digit", minute: "2-digit",
+    ...(seconds ? { second: "2-digit" } : {}), hourCycle: "h23" }));
+  return zoneFmts.get(key).format(ms);
+}
+// The zone of the station on screen. Several stations at once ("Alle"): Danish time.
+function viewZone() {
+  const ws = wanted(), st = ws[0];
+  if (ws.length !== 1) return CONFIG.timeZone;
+  const item = [...(state[st.key] || { items: [] }).items, ...(later[st.key] || { items: [] }).items].find(i => i.zone);
+  return (item && item.zone) || st.zone || CONFIG.timeZone;
+}
+function tickClock() {
+  const now = Date.now(), zone = viewZone(), time = zoneTime(now, zone, true);
+  $("clock").textContent = time;
+  // say so when this is not Danish time, e.g. "Ortszeit London"
+  const other = time !== zoneTime(now, CONFIG.timeZone, true);
+  $("zone").hidden = !other;
+  if (other) $("zone").textContent = T("Ortszeit {0}", zone.split("/").pop().replace(/_/g, " "));
+}
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -539,7 +562,7 @@ function lineColor(name, product, operator) {
   return COLORS.local[op + name] || COLORS.local[op + name.split("/")[0]] || COLORS.generic[product] || null;
 }
 function badge(name, product, operator) {
-  const b = el("span", "badge " + (product || ""), name);
+  const b = el("span", "badge " + (product || "") + (name.length > 5 ? " long" : ""), name);
   const c = lineColor(name, product, operator);
   if (c) { b.style.background = c[0]; b.style.color = c[1]; }
   return b;
@@ -647,7 +670,8 @@ async function runQuery(st, q, remarks) {
 const isTr = id => !!id && !/^\d+$/.test(id);
 const TR_MODES = { suburban: "SUBURBAN", subway: "SUBWAY", tram: "TRAM", bus: "BUS,ODM", ferry: "FERRY",
                    express: "HIGHSPEED_RAIL,LONG_DISTANCE,NIGHT_RAIL", regional: "REGIONAL_RAIL,REGIONAL_FAST_RAIL" };
-const TR_PRODUCT = Object.fromEntries(Object.entries(TR_MODES).flatMap(([p, ms]) => ms.split(",").map(m => [m, p])));
+const TR_MODES_ABROAD = { tram: "FUNICULAR,AERIAL_LIFT" }; // added outside Denmark
+const TR_PRODUCT = Object.fromEntries(Object.entries(TR_MODES).concat(Object.entries(TR_MODES_ABROAD)).flatMap(([p, ms]) => ms.split(",").map(m => [m, p])));
 const trProducts = modes => Object.fromEntries((modes || []).filter(m => TR_PRODUCT[m]).map(m => [TR_PRODUCT[m], true]));
 
 // Directions: the timetable's direction number ("dir:0" / "dir:1"), which also covers
@@ -663,34 +687,40 @@ function trPlan(st) {
   return { via: "", filter, products };
 }
 function trUrls(st, q) {
-  const de = st.country === "de"; // Germany: city and regional transport only, and big stations need more rows
-  const modes = [...(q.all ? ALL_PRODUCTS : q.products)].filter(p => !de || p !== "express").map(p => TR_MODES[p]).filter(Boolean).sort().join(",");
-  const params = { ...(q.all ? { n: (q.wide ? 200 : 60) * (de ? 2 : 1) } : { n: 10, window: CONFIG.durationMin * 60 }), mode: modes, language: LANG,
+  const abroad = isAbroad(st); // (big stations there need more rows)
+  const modes = [...(q.all ? ALL_PRODUCTS : q.products)].filter(p => !abroad || p !== "express")
+    .flatMap(p => [TR_MODES[p], abroad && TR_MODES_ABROAD[p]]).filter(Boolean).sort().join(",");
+  const params = { ...(q.all ? { n: (q.wide ? 200 : 60) * (abroad ? 2 : 1) } : { n: 10, window: CONFIG.durationMin * 60 }), mode: modes, language: LANG,
     ...(q.time ? { time: new Date(q.time).toISOString() } : {}) };
   return st.stopId.split("|").map(id => CONFIG.transitous + "/v5/stoptimes?" + new URLSearchParams({ stopId: id, ...params }));
 }
+// black or white text, whichever is easier to read on a colour like "fdae00"
+const readableOn = c => { const [r, g, b] = [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16)); return r * .3 + g * .59 + b * .11 > 150 ? "000000" : "ffffff"; };
 function trConvert(x) {
   const pl = x.place || {}, operator = "t:" + (x.agencyName || "");
   let name = (x.displayName || x.routeShortName || "?").replace(/\s*\(\d+\)$/, ""); // "RE3 (82119)"
   const product = TR_PRODUCT[x.mode] || "bus";
   // regional and long-distance trains are named after the train number: "RE 2218" -> "RE",
   // Jutland's "5343" -> "RE", Øresund trains "1051" / "Ø Göteborg-..." -> "Ø"
-  if (product === "regional" || product === "express")
+  // Elsewhere long numbers are train numbers too: "TL448100" -> "TL", "10183264" -> a train symbol
+  const feed = (pl.stopId || x.routeId || "").slice(0, 3);
+  if (!/^(dk-|de-)/.test(feed) && RAIL.has(product)) name = /\d{4,}$/.test(name) ? name.replace(/[\s\d]+$/, "") || "🚆" : name;
+  else if (product === "regional" || product === "express")
     name = /^\d+$/.test(name) && /Skåne|Øresund|Öresund/i.test(x.agencyName || "") ? "Ø"
       : name.replace(/^(\p{L}+)\s.*$/u, "$1").replace(/^\d{4,}$/, "RE");
   if (/^[\da-f]{6}$/i.test(x.routeColor || ""))
-    trColors.set(operator + "|" + name, ["#" + x.routeColor, "#" + (/^[\da-f]{6}$/i.test(x.routeTextColor || "") ? x.routeTextColor : "ffffff")]);
+    trColors.set(operator + "|" + name, ["#" + x.routeColor, "#" + (/^[\da-f]{6}$/i.test(x.routeTextColor || "") ? x.routeTextColor : readableOn(x.routeColor))]);
   const planned = pl.scheduledDeparture, when = pl.departure || planned;
   const ev = product === "bus" && /^(de|at|eu)-/.test(x.routeId || pl.stopId || "") && /^(RE|RB|S|U)\s?\d/.test(name);
-  return { tripId: x.tripId, line: { name, product, operator: { name: operator } }, direction: x.headsign || "",
+  return { tripId: x.tripId, line: { name, product, operator: { name: operator } }, direction: x.headsign || (x.tripTo || {}).name || "",
            directionId: x.directionId, when, plannedWhen: planned, realTime: !!x.realTime,
            delay: x.realTime && when && planned ? (Date.parse(when) - Date.parse(planned)) / 1000 : null,
            cancelled: !!(x.cancelled || x.tripCancelled || pl.cancelled), track: pl.track || "", mode: x.mode,
            ends: pl.pickupType === "NOT_ALLOWED" || x.pickupType === "NOT_ALLOWED", // nobody can get on
-           place: { id: pl.stopId, name: pl.name || "", at: [pl.lat, pl.lon], products: trProducts(pl.modes) }, remarks: ev ? [{ type: "hint", code: "EV" }] : [] };
+           place: { id: pl.stopId, name: pl.name || "", at: [pl.lat, pl.lon], products: trProducts(pl.modes), zone: pl.tz }, zone: pl.tz, remarks: ev ? [{ type: "hint", code: "EV" }] : [] };
 }
-// Germany: no long-distance trains and coaches, and nothing that only lets people out here
-const forGermany = d => !!TR_PRODUCT[d.mode] && TR_PRODUCT[d.mode] !== "express" && !d.ends;
+// Outside Denmark: no long-distance trains and coaches, and nothing that only lets people out here
+const isLocal = d => !!TR_PRODUCT[d.mode] && TR_PRODUCT[d.mode] !== "express" && !d.ends;
 async function trFetch(st, q) {
   const answers = await Promise.all(trUrls(st, q).map(async url => {
     const pre = await claimPrefetched(url);
@@ -699,8 +729,8 @@ async function trFetch(st, q) {
   }));
   const byKey = new Map(); // two feeds may list the same trip: keep the one with live data
   for (const d of answers.flatMap(a => a.stopTimes || []).map(trConvert)) {
-    if (!d.when || (st.country === "de" && !forGermany(d))) continue;
-    const key = d.line.name + "|" + d.direction + "|" + d.plannedWhen + (answers.length > 1 || st.country === "de" ? "" : "|" + d.tripId);
+    if (!d.when || (isAbroad(st) && !isLocal(d))) continue;
+    const key = d.line.name + "|" + d.direction + "|" + d.plannedWhen + (answers.length > 1 || isAbroad(st) ? "" : "|" + d.tripId);
     if (!byKey.has(key) || (d.realTime && !byKey.get(key).realTime)) byKey.set(key, d);
   }
   return [...byKey.values()].sort((a, b) => a.when < b.when ? -1 : a.when > b.when ? 1 : 0);
@@ -727,23 +757,26 @@ async function nearDepartures(st, q) {
   const { pos } = st;
   for (let i = st.step || 0; ; i++) {
     const answer = await fetchJson(CONFIG.transitous + "/v5/stoptimes?" + new URLSearchParams({
-      center: pos.lat.toFixed(3) + "," + pos.lon.toFixed(3), radius: CONFIG.nearRadius[i], n: st.country === "de" ? 200 : 100, language: LANG,
+      center: pos.lat.toFixed(3) + "," + pos.lon.toFixed(3), radius: CONFIG.nearRadius[i], n: isAbroad(st) ? 200 : 100, language: LANG,
       ...(q.time ? { time: new Date(q.time).toISOString() } : {}) }));
     const all = (answer.stopTimes || []).map(trConvert).filter(d => d.when);
     // Which country is this? The one most departures come from. Other countries' feeds repeat
     // some of the trains, so only that country's own are kept.
-    const from = c => all.filter(d => (d.place.id || "").startsWith(c + "-")).length;
-    if (all.length) st.country = from("de") > from("dk") ? "de" : "dk";
-    const de = st.country === "de";
+    // (Stop IDs start with the country: "dk-...", "fr-..."; "eu-" are coaches across Europe.)
+    const count = {};
+    for (const d of all) { const c = (/^([a-z]{2})-/.exec(d.place.id || "") || [])[1]; if (c && c !== "eu") count[c] = (count[c] || 0) + 1; }
+    const country = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    if (country) st.country = country;
+    const abroad = isAbroad(st);
     const trips = new Map();
     for (const d of all) {
-      if (!(d.place.id || "").startsWith(st.country + "-") || (de && !forGermany(d))) continue;
+      if (!(d.place.id || "").startsWith(st.country + "-") || (abroad && !isLocal(d))) continue;
       d.distance = metres([pos.lat, pos.lon], d.place.at);
       d.place.country = st.country;
       const old = trips.get(d.tripId);
       if (!old || d.distance < old.distance) trips.set(d.tripId, d);
     }
-    if (de) { // two German feeds may list the same trip under different numbers
+    if (abroad) { // two feeds of a country may list the same trip under different numbers
       const seen = new Map();
       for (const [id, d] of trips) {
         const key = [d.line.name, d.direction, d.place.name, d.plannedWhen].join("|"), old = seen.get(key);
@@ -751,7 +784,7 @@ async function nearDepartures(st, q) {
         if (d.realTime && !trips.get(old).realTime) { trips.delete(old); seen.set(key, id); } else trips.delete(id);
       }
     }
-    if (all.length) useRegionAt(st.country, pos);
+    if (country) useRegionAt(country, pos);
     const start = (q.time || Date.now()) - 60000;
     const deps = lookAhead([...trips.values()].filter(d => Date.parse(d.when) > start)
       .sort((a, b) => Date.parse(a.when) - Date.parse(b.when)), q.time);
@@ -769,10 +802,13 @@ async function locateNear(st) {
   if (!st.pos || metres([st.pos.lat, st.pos.lon], [pos.lat, pos.lon]) > 200) st.step = 0; // moved: start with the small circle
   st.pos = pos; st.posAt = Date.now();
 }
-// The search then starts in the same country: in Hamburg or Berlin with that city.
+// The search then starts in the same country: in Hamburg or Berlin with that city. Only when you
+// have come to another country, so an area you picked yourself stays.
+const STORE_COUNTRY = "abfahrt-country";
 function useRegionAt(country, pos) {
-  if (region.country === country) return;
-  region = REGIONS.find(r => r.country === country && inBox([pos.lat, pos.lon], r.box)) || region;
+  if (country === (lsGet(STORE_COUNTRY) || "dk")) return;
+  lsSet(STORE_COUNTRY, country);
+  region = REGIONS.find(r => r.country === country && inBox([pos.lat, pos.lon], r.box)) || REGIONS.find(r => r.key === "all");
   lsSet(STORE_REGION, region.key);
   renderRegions();
 }
@@ -795,7 +831,7 @@ async function trFindAgain(st) {
 const metres = (a, b) => Math.round(Math.hypot(a[0] - b[0], (a[1] - b[1]) * Math.cos(a[0] * Math.PI / 180)) * 111320);
 const inBox = (p, b) => p[0] >= b[0] && p[0] <= b[1] && p[1] >= b[2] && p[1] <= b[3];
 // "Bf. Mölln" = "Mölln(Lauenb)"; "U S Landungsbrücken" = "Landungsbrücken"
-const stopCore = n => norm(n).replace(/\(.*?\)|\[.*?\]/g, " ").replace(/\b(bf|bhf|bahnhof|st|[su])\b\.?/g, " ").replace(/[^a-z0-9\u00e6\u00f8]+/g, " ").trim();
+const stopCore = n => norm(n).replace(/\(.*?\)|\[.*?\]/g, " ").replace(/\b(bf|bhf|bahnhof|st|[su])\b\.?/g, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 function trMerge(list) {
   const out = [];
   for (const l of list) {
@@ -810,16 +846,20 @@ function trMerge(list) {
 // Other countries' feeds list Danish stations too, with only their own trains; "Via - X"
 // are technical points. Stops merged from several feeds (København H) have many modes.
 const trKeep = l => !/^Via - /.test(l.name) && (l.id.startsWith(l.country + "-") || Object.keys(l.products).length > 2);
-const trStop = (l, country) => {
-  const products = trProducts(l.modes);
-  if (country === "de") delete products.express; // (Denmark keeps its intercity trains)
-  const town = country === "de" ? ((l.areas || []).find(a => a.default) || {}).name || "" : "";
-  return { id: l.id, name: l.name, products, at: [l.lat, l.lon], country, ...(town && !norm(l.name).includes(norm(town)) ? { town } : {}) };
+const countryNames = (() => { try { return new Intl.DisplayNames([LANG], { type: "region" }); } catch (e) { return null; } })();
+const trStop = (l, country, showCountry) => {
+  const products = trProducts(l.modes), abroad = isAbroad({ country });
+  if (abroad) delete products.express; // (Denmark keeps its intercity trains)
+  let town = abroad || showCountry ? ((l.areas || []).find(a => a.default) || {}).name || "" : "";
+  if (norm(l.name).includes(norm(town))) town = "";
+  if (showCountry && countryNames) town = [town, countryNames.of(country.toUpperCase())].filter(Boolean).join(", ");
+  return { id: l.id, name: l.name, products, at: [l.lat, l.lon], country, ...(l.tz ? { zone: l.tz } : {}), ...(town ? { town } : {}) };
 };
 async function trStops(text, region) {
   const ask = async t => (await fetchJson(CONFIG.transitous + "/v1/geocode?" + new URLSearchParams({ text: t, type: "STOP",
     place: region.near.join(","), placeBias: region.bias, numResults: 20, language: LANG })))
-    .filter(l => !l.country || l.country.toLowerCase() === region.country).map(l => trStop(l, region.country)).filter(l => Object.keys(l.products).length && trKeep(l) && inBox(l.at, region.box));
+    .filter(l => region.country ? !l.country || l.country.toLowerCase() === region.country : l.country)
+    .map(l => trStop(l, region.country || l.country.toLowerCase(), !region.country)).filter(l => Object.keys(l.products).length && trKeep(l) && inBox(l.at, region.box));
   let res = await ask(text);
   if (res.length < 4 && region.more) {
     const more = await Promise.all(region.more.map(m => ask(text + " " + m).catch(() => [])));
@@ -848,7 +888,7 @@ async function trGather(loc) {
 async function trNearby(pos) {
   const res = await fetchJson(CONFIG.transitous + "/v1/reverse-geocode?" + new URLSearchParams({ place: pos.lat.toFixed(3) + "," + pos.lon.toFixed(3),
     type: "STOP", numResults: 20, language: LANG }));
-  const inGermany = res.filter(l => l.country === "DE").length > res.length / 2, country = inGermany ? "de" : "dk";
+  const country = ((res.find(l => l.country) || {}).country || "dk").toLowerCase(); // of the nearest stop
   if (res.length) useRegionAt(country, pos);
   return trMerge(res.map(l => trStop(l, country)).filter(l => Object.keys(l.products).length && trKeep(l)))
     .map(l => ({ ...l, distance: metres([pos.lat, pos.lon], l.at) })).sort((a, b) => a.distance - b.distance).slice(0, 10);
@@ -953,8 +993,9 @@ async function fetchStation(st, remarks) {
         direction,
         station: st.label + (ev ? " · " + T("Ersatzverkehr") : ""),
         station_key: st.key,
-        time: hmFmt.format(ts),
-        planned: d.plannedWhen ? hmFmt.format(Date.parse(d.plannedWhen)) : null,
+        time: zoneTime(ts, d.zone),
+        planned: d.plannedWhen ? zoneTime(Date.parse(d.plannedWhen), d.zone) : null,
+        ...(d.zone ? { zone: d.zone } : {}),
         ts: Math.floor(ts / 1000),
         delay_min: d.delay == null ? null : Math.round(d.delay / 60),
         cancelled: !!d.cancelled,
@@ -1282,7 +1323,7 @@ function renderNear(items, nowSec) {
   }
   $("near").replaceChildren(...[...rows.values()].slice(0, visible).map(([i, next]) => {
     const row = el("div", "nr" + (i.cancelled ? " cancelled" : ""));
-    const stop = { id: i.place.id, name: i.place.name, at: i.place.at, products: i.place.products, country: i.place.country };
+    const stop = { id: i.place.id, name: i.place.name, at: i.place.at, products: i.place.products, country: i.place.country, zone: i.place.zone };
     row.onclick = () => showStop(stop); // all departures of that stop
 
     const mid = el("div");
@@ -1318,7 +1359,7 @@ function renderStationBar() {
     const saved = !!savedStop(st.stopId);
     const b = el("button", "", saved ? "★ " + T("Gespeichert") : "☆ " + T("Speichern"));
     b.setAttribute("aria-pressed", saved);
-    b.onclick = () => { toggleSaved({ id: st.stopId, name: st.stopName, at: st.at, country: st.country }); render(); };
+    b.onclick = () => { toggleSaved({ id: st.stopId, name: st.stopName, at: st.at, country: st.country, zone: st.zone }); render(); };
     buttons.push(b);
   }
   if (st && st.at && canLocate) {
@@ -1331,9 +1372,11 @@ function renderStationBar() {
 }
 
 // ---- later departures ----
-// The time field shows Danish time, whatever the phone's own time zone is.
-const cphFmt = new Intl.DateTimeFormat("sv-SE", { timeZone: CONFIG.timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-const toField = ms => cphFmt.format(ms).replace(" ", "T"); // "2027-01-02T07:00"
+// The time field shows the local time of the stop, whatever the phone's own time zone is.
+function toField(ms) { // "2027-01-02T07:00"
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: viewZone(), year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(ms).replace(" ", "T");
+}
 function fromField(text) {
   const asUtc = Date.parse(text + "Z");
   if (isNaN(asUtc)) return null;
@@ -1382,7 +1425,7 @@ function renderStale(ws) {
   const note = $("stale"), since = old.length ? Math.min(...old.map(w => w.updated)) : 0;
   document.body.classList.toggle("stale", !!old.length);
   note.hidden = !old.length;
-  const text = old.length ? T("⚠ Keine aktuellen Daten. Stand: {0}", (Date.now() - since > 43200000 ? untilFmt.format(since) + " " : "") + hmFmt.format(since)) : "";
+  const text = old.length ? T("⚠ Keine aktuellen Daten. Stand: {0}", (Date.now() - since > 43200000 ? untilFmt.format(since) + " " : "") + zoneTime(since, viewZone())) : "";
   if (note.textContent !== text) note.textContent = text;
 }
 
@@ -1400,7 +1443,7 @@ function renderStatus() {
     s.className = "err"; s.textContent = T("Daten evtl. veraltet ({0}) – wiederhole …", errs.join(", "));
   } else {
     s.className = "";
-    s.textContent = !oldest ? T("Lade …") : Date.now() - oldest > 120000 ? T("Aktualisiert um {0}", hmFmt.format(oldest))
+    s.textContent = !oldest ? T("Lade …") : Date.now() - oldest > 120000 ? T("Aktualisiert um {0}", zoneTime(oldest, viewZone()))
       : T("Aktualisiert vor {0} s", Math.round((Date.now() - oldest) / 1000));
   }
 }
@@ -1645,7 +1688,7 @@ $("streset").onclick = () => {
 let ed = null; // { group, index, draft, lines, auto label?, search seq }
 function openEditor(group, index) {
   const st = index === null ? null : groups[group][index];
-  ed = { group, index, stopId: st ? st.stopId : null, stopName: st ? st.stopName : "", at: st ? st.at : undefined, country: st ? st.country : undefined,
+  ed = { group, index, stopId: st ? st.stopId : null, stopName: st ? st.stopName : "", at: st ? st.at : undefined, country: st ? st.country : undefined, zone: st ? st.zone : undefined,
          keep: st ? st.sel : [], all: !!(st && st.all), lines: null, autoLabel: !st, seq: 0, discoverSeq: 0 };
   $("ed-title").textContent = st ? T("Station bearbeiten") : T("Station hinzufügen");
   $("ed-search").value = st ? shortName(st.stopName) : "";
@@ -1678,6 +1721,7 @@ $("ed-search").oninput = () => {
 };
 const PRODUCT_SHORT = { suburban: T("S-Bahn"), subway: T("Metro"), tram: T("Stadtbahn"), bus: T("Bus"), regional: T("Zug"), express: T("Fernzug"), ferry: T("Fähre") };
 const GERMAN_SHORT = { suburban: "S-Bahn", subway: "U-Bahn", tram: T("Straßenbahn") }; // their usual names there
+const ABROAD_SHORT = { suburban: T("Zug"), tram: T("Straßenbahn") };
 const STORE_REGION = "abfahrt-region";
 let region = REGIONS.find(r => r.key === lsGet(STORE_REGION)) || REGIONS[0];
 async function findStops(text) { // autocomplete: stops of the chosen area matching the typed text
@@ -1714,7 +1758,8 @@ function stopItem(loc, onPick, recent) {
   name.append(loc.name);
   if (loc.town) name.append(el("span", "town", loc.town));
   if (loc.distance != null) name.append(el("span", "dist", distText(loc.distance)));
-  const prods = Object.entries(loc.products || {}).filter(([, v]) => v).map(([k]) => (loc.country === "de" && GERMAN_SHORT[k]) || PRODUCT_SHORT[k] || k).join(", ");
+  const names = loc.country === "de" ? GERMAN_SHORT : isAbroad(loc) ? ABROAD_SHORT : {};
+  const prods = [...new Set(Object.entries(loc.products || {}).filter(([, v]) => v).map(([k]) => names[k] || PRODUCT_SHORT[k] || k))].join(", ");
   li.append(name, el("span", "prods", prods));
   li.onclick = async () => onPick(await trGather(loc));
   if (onPick === showStop) { // search list: a star saves the stop right here
@@ -1745,7 +1790,7 @@ function toggleSaved(loc) {
   } else {
     if (groups.extra.length >= CONFIG.maxPerGroup.extra) { alert(T("Maximal {0} Stationen.", CONFIG.maxPerGroup.extra)); return; }
     groups.extra.push({ key: "s" + Date.now().toString(36), label: shortName(loc.name).slice(0, 18).trim(), stopId: loc.id, stopName: loc.name,
-                        sel: [], all: true, ...(loc.at ? { at: loc.at } : {}), ...(loc.country ? { country: loc.country } : {}) });
+                        sel: [], all: true, ...(loc.at ? { at: loc.at } : {}), ...(loc.country ? { country: loc.country } : {}), ...(loc.zone ? { zone: loc.zone } : {}) });
   }
   saveStations();
 }
@@ -1767,6 +1812,7 @@ function pickStop(loc) {
   ed.stopName = loc.name;
   ed.at = loc.at;
   ed.country = loc.country;
+  ed.zone = loc.zone;
   ed.keep = [];
   ed.all = false;
   $("ed-search").value = shortName(loc.name);
@@ -1933,6 +1979,7 @@ $("ed-save").onclick = () => {
   const st = { key: old ? old.key : "s" + Date.now().toString(36), label, stopId: ed.stopId, stopName: ed.stopName, sel };
   if (ed.at) st.at = ed.at;
   if (ed.country) st.country = ed.country;
+  if (ed.zone) st.zone = ed.zone;
   if (all) st.all = true;
   if (old) list[ed.index] = st; else list.push(st);
   saveStations();
@@ -2100,12 +2147,12 @@ function mapStops(pos, stops) {
 let searchedFrom = "all"; // the view to go back to
 function showStop(loc) {
   if (filter !== SEARCH) searchedFrom = filter === NEAR ? NEAR : "all";
-  lsSet(STORE_RECENT, JSON.stringify([{ id: loc.id, name: loc.name, products: loc.products || {}, ...(loc.at ? { at: loc.at } : {}), ...(loc.country ? { country: loc.country } : {}) },
+  lsSet(STORE_RECENT, JSON.stringify([{ id: loc.id, name: loc.name, products: loc.products || {}, ...(loc.at ? { at: loc.at } : {}), ...(loc.country ? { country: loc.country } : {}), ...(loc.zone ? { zone: loc.zone } : {}) },
                                       ...recentStops().filter(r => r.id.split("|")[0] !== loc.id.split("|")[0])].slice(0, 10)));
   if ($("searchbox").hidden) { if (filter !== SEARCH) pushBack(); } // opened from the "near me" list
   else closeSearch(filter !== SEARCH); // the search field's back entry now belongs to the searched station
   if (!searchStation || searchStation.stopId !== loc.id) {
-    searchStation = { key: SEARCH, label: shortName(loc.name), stopId: loc.id, stopName: loc.name, at: loc.at, country: loc.country, all: true };
+    searchStation = { key: SEARCH, label: shortName(loc.name), stopId: loc.id, stopName: loc.name, at: loc.at, country: loc.country, zone: loc.zone, all: true };
     state[SEARCH] = blankState();
   }
   if (lineFilter) setLineFilter(null, true);
@@ -2239,6 +2286,8 @@ $("walk").querySelector("[data-close]").onclick = closeWalk;
 if (!Native && "serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js").catch(() => {});
 
 applyStations();
+tickClock();
+setInterval(tickClock, 1000);
 render();
 startPolling();
 setInterval(renderStatus, 1000);
