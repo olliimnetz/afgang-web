@@ -408,6 +408,7 @@
   <tbody id="rows"></tbody>
 </table>
 
+<p class="hint" id="nolive" hidden>„Keine Live-Daten“: Die Zeit steht so im Fahrplan. Ob die Fahrt verspätet ist oder ausfällt, wird hier nicht gemeldet.</p>
 <div class="more" id="more"></div>
 <div id="status">Lade …</div>
 <label class="bgtoggle"><input type="checkbox" id="bgcheck"> Hintergrundbild</label>
@@ -1233,16 +1234,19 @@ function renderNotices(ws) {
 // ---- rendering ----
 // One departure, the same in every view: the time it really leaves (delay included), and below it
 // "on time" or the delay, and the minutes left. Without live data (e.g. S-trains and metro) nobody
-// knows about delays, so it says "planned" instead of "on time".
+// reports delays. Then it says so, and never "on time", which would be a guess.
 function departure(i, nowSec) {
   const info = el("div", "info");
+  const mins = Math.round((i.ts - nowSec) / 60);
+  const eta = mins <= 180 && !i.cancelled ? el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)) : null;
   if (i.cancelled) info.append(el("span", "delay", T("entf.")));
-  else {
-    if (i.delay_min === null) info.append(el("span", "", T("geplant")));
-    else info.append(el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
+  else if (i.delay_min === null) {
+    if (eta) info.append(eta);
+    info.append(el("div", "nolive", T("keine Live-Daten")));
+  } else {
+    info.append(el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
       i.delay_min === 0 ? T("pünktlich") : (i.delay_min > 0 ? "+" : "−") + Math.abs(i.delay_min) + " min"));
-    const mins = Math.round((i.ts - nowSec) / 60);
-    if (mins <= 180) info.append(" · ", el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
+    if (eta) info.append(" · ", eta);
   }
   return [el("div", "time", i.cancelled ? i.planned || i.time : i.time), info];
 }
@@ -1330,6 +1334,9 @@ function render() {
     tr.append(td1, from, arrow, to, dep);
     rows.append(tr);
   });
+
+  // explain "no live data" under the list, only when it is in the list
+  $("nolive").hidden = !document.querySelector(near ? "#near .nolive" : "#rows .nolive");
 
   const more = $("more");
   more.replaceChildren();
