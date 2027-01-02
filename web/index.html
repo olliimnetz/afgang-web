@@ -316,7 +316,55 @@
   .dir-text { min-width: 0; }
   .dir-text small { display: block; color: var(--muted); font-size: .72rem; }
   .sheet-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
+
+  /* ---- large text, chosen in the settings ("big" is set on <html>) ----
+     Nearly all sizes above are in rem, which means "relative to the size of <html>". So this
+     one line enlarges the whole app; the rest only makes room for it. */
+  html.big { font-size: 145%; --muted: #b9c3ce; } /* grey texts are also brighter, easier to read */
+  .big .clock { font-size: 1.7rem; }
+  @media (max-width: 380px) { .big .clock { font-size: 1.45rem; } } /* keep clear of the buttons beside it */
+  .big .setbtn, .big .searchbtn, .big .locbtn { opacity: .9; }
+  .big .setbtn svg, .big .searchbtn svg, .big .locbtn svg { width: 27px; height: 27px; }
+  .big .locbtn { right: 42px; }
+  .big .filters button, .big .regions button { padding: 8px 13px; font-size: .9rem; }
+  .big .delay, .big .eta, .big .nr-sub, .big .nr-stop, .big .nr-walk, .big .nr-track, .big .hint,
+  .big .st-sum, .big .suggest .prods, .big .dir-text small, .big .field > span { font-size: .82rem; }
+  .big .st-sum { white-space: normal; }
+  .big .suggest li { flex-wrap: wrap; }
+  .big .suggest .main { flex: 1 1 70%; }
+  .big .suggest .prods { max-width: none; text-align: left; }
+  .big .chk input, .big .bgtoggle input { width: 28px; height: 28px; }
+  .big .stopmark b { font-size: 16px; }
+  .big .nr { grid-template-columns: 3.4rem 1fr; gap: 6px 12px; padding: 14px 10px; }
+  .big .nr .badge { align-self: start; }
+  .big .nr-dir { font-size: 1.1rem; }
+  .big .nr-time { grid-column: 2; text-align: left; white-space: normal; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
+  .big .nr-big { font-size: 1.45rem; }
+  .big col.c-line { width: 90px; } .big col.c-arrow { width: 30px; } .big col.c-dep { width: 140px; }
+  /* phones: six columns do not fit, so each departure becomes a small block instead:
+     line and direction, the station, then actual and planned time side by side */
+  @media (max-width: 760px) {
+    .big #board, .big #board tbody { display: block; }
+    .big #board thead, .big #board colgroup, .big #board .arrow { display: none; }
+    .big #board tr { display: grid; grid-template-columns: 3.4rem 1fr 1fr; gap: 4px 12px; padding: 14px 10px; border-bottom: 1px solid var(--line); }
+    .big #board tr:last-child { border-bottom: 0; }
+    .big #board td { display: block; padding: 0; border: 0; min-width: 0; }
+    .big #board td.empty, .big #board td.loading { grid-column: 1 / -1; padding: 28px 10px; }
+    .big #board td.line { grid-area: 1 / 1 / 3 / 2; }
+    .big #board td.dir { grid-area: 1 / 2 / 2 / 4; font-size: 1.1rem; font-weight: 600; }
+    .big #board td.dir .to::before { content: "→ " / ""; color: var(--amber); }
+    .big #board td.from { grid-area: 2 / 2 / 3 / 4; font-size: .85rem; color: var(--muted); }
+    .big #board td.num { grid-row: 3; text-align: left; white-space: normal; }
+    .big #board td.actual { grid-column: 2; } .big #board td.plan { grid-column: 3; }
+    .big #board td.num::before { content: attr(data-label); display: block; font-size: .72rem; color: var(--muted); } /* the column title */
+    .big #board .time { font-size: 1.35rem; }
+    .big #board .eta { color: var(--text); }
+  }
 </style>
+<script>
+  // large text: set before the page is drawn, so it does not start small and then jump
+  try { if (localStorage.getItem("afgang-big") === "1") document.documentElement.classList.add("big"); } catch (e) {}
+</script>
 </head>
 <body>
 <div id="bg" aria-hidden="true"></div>
@@ -377,6 +425,9 @@
 
   <h3>Sprache</h3>
   <div class="regions" id="langs"></div>
+
+  <h3>Schriftgröße</h3>
+  <div class="regions" id="sizes"></div>
 
   <h3>Hintergrundbild</h3>
   <div class="btnrow">
@@ -1247,7 +1298,7 @@ function render() {
     const tr = el("tr", i.cancelled ? "cancelled" : "");
     tr.dataset.line = i.line; // tap: show only this line (tap again: all lines)
 
-    const td1 = el("td");
+    const td1 = el("td", "line");
     const b = i.replaces ? badge(i.line, i.replaces.product, "") : badge(i.line, i.product, i.operator);
     if (i.replaces) { // replacement bus: in the colour of the line it replaces, striped
       const c = lineColor(i.replaces.line, i.replaces.product, "");
@@ -1257,14 +1308,15 @@ function render() {
     if (dots.has(i.line)) b.classList.add(dots.get(i.line));
     td1.append(b);
 
-    const from = el("td", "stop", i.station);
+    const from = el("td", "stop from", i.station);
     const arrow = el("td", "arrow", "→");
     arrow.setAttribute("aria-hidden", "true"); // decoration: screen readers skip it
-    const to = el("td", "stop");
+    const to = el("td", "stop dir");
     to.append(el("span", "to", i.direction));
 
     // actual departure (delay included), with the delay below it
-    const actual = el("td", "num");
+    const actual = el("td", "num actual");
+    actual.dataset.label = T("tatsächlich"); // shown above the time in the large text layout
     if (i.cancelled) actual.append(el("span", "delay", T("entf.")));
     else if (i.delay_min === null) actual.append(el("span", "delay none", "–")); // no live data for this trip
     else actual.append(el("span", "time", i.time),
@@ -1273,7 +1325,8 @@ function render() {
 
     // planned departure, with the minutes left until the bus or train really leaves below it
     const mins = Math.round((i.ts - nowSec) / 60);
-    const plan = el("td", "num");
+    const plan = el("td", "num plan");
+    plan.dataset.label = T("geplant");
     // no live data ("–" in the actual column, e.g. S-trains and metro): the planned time is the
     // best one known, so it gets the bright colour; otherwise it stays grey beside the actual one
     const onlyPlanned = i.delay_min === null && !i.cancelled;
@@ -1628,6 +1681,19 @@ for (const [k, label] of Object.entries(LANGS)) {
   b.setAttribute("aria-pressed", k === LANG);
   b.onclick = () => { lsSet(STORE_LANG, k); location.reload(); };
   $("langs").append(b);
+}
+// Text size: "Groß" puts the class "big" on <html>; the style sheet does the rest. Stays on this phone.
+const STORE_BIG = "afgang-big";
+for (const [big, label] of [[false, T("Normal")], [true, T("Groß")]]) {
+  const b = el("button", "", label);
+  const root = document.documentElement.classList;
+  b.setAttribute("aria-pressed", root.contains("big") === big);
+  b.onclick = () => {
+    root.toggle("big", big);
+    lsSet(STORE_BIG, big ? "1" : null);
+    for (const o of $("sizes").children) o.setAttribute("aria-pressed", o === b);
+  };
+  $("sizes").append(b);
 }
 document.querySelectorAll("#settings [data-close]").forEach(b => b.onclick = closeSettings);
 

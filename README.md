@@ -37,7 +37,7 @@ leave the build command empty and set the build output directory to `web`.
 
 ## Privacy
 
-Your stations, their last known times, language and background picture are saved
+Your stations, their last known times, language, text size and background picture are saved
 only in your own browser. To fetch departures, the browser asks Transitous about your stations.
 If you tap the location button or open "Near me" or a walking route, your position, rounded to roughly 100 m, goes to
 Transitous to find stops nearby. The same rounded position is used for "Near me" and
