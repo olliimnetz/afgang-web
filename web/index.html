@@ -433,9 +433,10 @@
   <input type="file" id="bgfile" accept="image/*" hidden>
 
   <h3>Stationen unter „Alle“</h3>
+  <p class="hint">Erscheinen zusammen, wenn du Afgang öffnest.</p>
   <div class="st-list" id="grp-main"></div>
   <h3>Stationen auf Abruf</h3>
-  <p class="hint">Eigene Taste in der zweiten Zeile; werden nur geladen, wenn ausgewählt.</p>
+  <p class="hint">Erscheinen nur, wenn du ihre Taste drückst.</p>
   <div class="st-list" id="grp-extra"></div>
 
   <button class="linkbtn" id="streset">Alle Stationen löschen</button>
@@ -1238,13 +1239,15 @@ function departure(i, nowSec) {
   const info = el("div", "info");
   const mins = Math.round((i.ts - nowSec) / 60);
   const eta = mins <= 180 && !i.cancelled ? el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)) : null;
-  if (i.cancelled) info.append(el("span", "delay", T("entf.")));
+  if (i.cancelled) info.append(el("span", "delay", T("fällt aus")));
   else if (i.delay_min === null) {
     if (eta) info.append(eta);
   } else {
-    info.append(el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
-      i.delay_min === 0 ? T("pünktlich") : (i.delay_min > 0 ? "+" : "−") + Math.abs(i.delay_min) + " min"));
-    if (eta) info.append(" · ", eta);
+    // in words, on a line of its own: "+3 min · in 5 min" would be two numbers to puzzle over
+    const late = i.delay_min;
+    if (!late) info.append(el("span", "delay ok", T("pünktlich")), ...(eta ? [" · ", eta] : []));
+    else info.append(el("div", "delay " + (late >= 5 ? "very" : late >= 1 ? "late" : "ok"),
+      late > 0 ? T("{0} min verspätet", late) : T("{0} min zu früh", -late)), ...(eta ? [eta] : []));
   }
   return [el("div", "time", i.cancelled ? i.planned || i.time : i.time), info];
 }
@@ -1466,7 +1469,7 @@ function renderStale(ws) {
   const note = $("stale"), since = old.length ? Math.min(...old.map(w => w.updated)) : 0;
   document.body.classList.toggle("stale", !!old.length);
   note.hidden = !old.length;
-  const text = old.length ? T("⚠ Keine aktuellen Daten. Stand: {0}", (Date.now() - since > 43200000 ? untilFmt.format(since) + " " : "") + zoneTime(since, viewZone())) : "";
+  const text = old.length ? T("⚠ Diese Zeiten sind alt: von {0}", (Date.now() - since > 43200000 ? untilFmt.format(since) + " " : "") + zoneTime(since, viewZone())) : "";
   if (note.textContent !== text) note.textContent = text;
 }
 
@@ -1481,7 +1484,7 @@ function renderStatus() {
   } else if (errs.length === ws.length) {
     s.className = "err"; s.textContent = T("Keine Verbindung – wiederhole …");
   } else if (errs.length) {
-    s.className = "err"; s.textContent = T("Daten evtl. veraltet ({0}) – wiederhole …", errs.join(", "));
+    s.className = "err"; s.textContent = T("Zeiten sind vielleicht nicht aktuell ({0}) – neuer Versuch …", errs.join(", "));
   } else {
     s.className = "";
     s.textContent = !oldest ? T("Lade …") : Date.now() - oldest > 120000 ? T("Aktualisiert um {0}", zoneTime(oldest, viewZone()))
