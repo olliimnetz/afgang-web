@@ -1,8 +1,8 @@
 # Afgang
 
 A departure board for public transport in Denmark, Germany and the other
-countries [Transitous](https://transitous.org/sources/) covers. It shows planned and actual
-departure times, with live delays and cancellations, for the stations you pick.
+countries [Transitous](https://transitous.org/sources/) covers. It shows when trains
+and buses really leave, with live delays and cancellations, for the stations you pick.
 
 - **Many countries**: choose Denmark, Hamburg, Berlin, Germany or "Everywhere" in the
   search. "Near me" finds the country by itself. Times are the local time of the stop.
