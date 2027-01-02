@@ -23,7 +23,6 @@
     --muted: #8a95a3;
     --amber: #ffb400;
     --red: #ff5a5f;
-    --green: #3ddc84;
   }
   * { box-sizing: border-box; }
   html { background: var(--bg); overscroll-behavior-y: none; }
@@ -86,15 +85,13 @@
   .stop { font-size: 1rem; line-height: 1.2; overflow-wrap: anywhere; hyphens: auto; }
   td.arrow { padding-left: 0; padding-right: 0; text-align: center; color: var(--amber); }
   .time { font-size: 1.15rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-  /* under the time: on time or delayed, and the minutes left */
+  /* under the time: a delay, if there is one, and the minutes left */
   .info { font-size: .76rem; color: var(--muted); line-height: 1.25; }
   .delay { font-weight: 650; font-variant-numeric: tabular-nums; }
   .eta { white-space: nowrap; }
-  .delay.ok { color: var(--green); }
   .delay.late { color: var(--amber); }
   .delay.very { color: var(--red); }
   tr.cancelled .time, tr.cancelled .to { text-decoration: line-through; opacity: .55; }
-  tr.cancelled .delay { color: var(--red); }
 
   .more { display: flex; justify-content: center; gap: 10px; margin: 14px 0; }
   .more button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; font: inherit; cursor: pointer; }
@@ -251,7 +248,6 @@
   .nr-time .time { font-size: 1.2rem; font-weight: 700; }
   .nr-next { font-size: .76rem; color: var(--muted); }
   .nr.cancelled .nr-dir, .nr.cancelled .time { text-decoration: line-through; opacity: .55; }
-  .nr.cancelled .delay { color: var(--red); }
   /* walking route */
   #w-map { height: 62vh; }
   .w-info { font-size: 1.05rem; font-weight: 600; margin-top: 12px; }
@@ -340,7 +336,7 @@
   .big .nr-time .time { font-size: 1.45rem; }
   .big col.c-line { width: 90px; } .big col.c-arrow { width: 30px; } .big col.c-dep { width: 220px; }
   /* phones: five columns do not fit, so each departure becomes a small block instead:
-     line and direction, the station, then the time with "on time" or the delay and the minutes left */
+     line and direction, the station, then the time, a delay if there is one, and the minutes left */
   @media (max-width: 760px) {
     .big #board, .big #board tbody { display: block; }
     .big #board thead, .big #board colgroup, .big #board .arrow { display: none; }
@@ -1232,22 +1228,15 @@ function renderNotices(ws) {
 }
 
 // ---- rendering ----
-// One departure, the same in every view: the time it really leaves (delay included), and below it
-// "on time" or the delay, and the minutes left. Without live data (e.g. S-trains and metro) nobody
-// reports delays. Then only the minutes are shown: "on time" would be a guess.
+// One departure, the same in every view: the time it really leaves (a delay is included), and
+// below it the minutes left. Only what is not normal gets a word: a delay or a cancellation.
 function departure(i, nowSec) {
   const info = el("div", "info");
   const mins = Math.round((i.ts - nowSec) / 60);
-  const eta = mins <= 180 && !i.cancelled ? el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)) : null;
-  if (i.cancelled) info.append(el("span", "delay", T("fällt aus")));
-  else if (i.delay_min === null) {
-    if (eta) info.append(eta);
-  } else {
-    // in words, on a line of its own: "+3 min · in 5 min" would be two numbers to puzzle over
-    const late = i.delay_min;
-    if (!late) info.append(el("span", "delay ok", T("pünktlich")), ...(eta ? [" · ", eta] : []));
-    else info.append(el("div", "delay " + (late >= 5 ? "very" : late >= 1 ? "late" : "ok"),
-      late > 0 ? T("{0} min verspätet", late) : T("{0} min zu früh", -late)), ...(eta ? [eta] : []));
+  if (i.cancelled) info.append(el("div", "delay very", T("fällt aus")));
+  else {
+    if (i.delay_min >= 1) info.append(el("div", "delay " + (i.delay_min >= 5 ? "very" : "late"), T("{0} min verspätet", i.delay_min)));
+    if (mins <= 180) info.append(el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
   }
   return [el("div", "time", i.cancelled ? i.planned || i.time : i.time), info];
 }
