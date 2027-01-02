@@ -1,8 +1,11 @@
 # Afgang
 
-A departure board for public transport in Denmark. It shows planned and actual
+A departure board for public transport in Denmark and Germany. It shows planned and actual
 departure times, with live delays and cancellations, for the stations you pick.
 
+- **Denmark and Germany**: choose Denmark, Hamburg, Berlin or all of Germany in the
+  search. "Near me" finds the country by itself. In Germany long-distance trains and
+  coaches are left out
 - **Near me**: the next departures from all stops around you, in one list
 - **Star**: save a stop you found, with all its lines
 - **Later departures**: look ahead, or pick a date and time
@@ -42,7 +45,8 @@ can tell from them which area you are looking at.
 
 ## Data
 
-[Rejseplanen](https://www.rejseplanen.dk), through
+[Rejseplanen](https://www.rejseplanen.dk) for Denmark and the German transport
+authorities for Germany (such as hvv and VBB), both through
 [Transitous](https://transitous.org/sources/), and
 © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.
 Transitous is run by volunteers and for non-commercial use only; see its
