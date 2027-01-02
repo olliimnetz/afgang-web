@@ -665,7 +665,7 @@ async function runQuery(st, q, remarks) {
 // ---- Transitous (stops outside the VBB) ----
 // Answers are converted to the shape of the VBB ones, so the rest of the page does not
 // care. VBB stop IDs are plain numbers, Transitous ones are not. A stop listed by several
-// feeds ("Ratzeburg" for trains, "Bf. Ratzeburg" for buses) has its IDs joined with "|".
+// feeds ("Town" for trains, "Bf. Town" for buses) has its IDs joined with "|".
 // There are no disruption messages; cancelled trips and rail replacement are recognised.
 const isTr = id => !!id && !/^\d+$/.test(id);
 const TR_MODES = { suburban: "SUBURBAN", subway: "SUBWAY", tram: "TRAM", bus: "BUS,ODM", ferry: "FERRY",
@@ -999,7 +999,7 @@ async function fetchStation(st, remarks) {
         ts: Math.floor(ts / 1000),
         delay_min: d.delay == null ? null : Math.round(d.delay / 60),
         cancelled: !!d.cancelled,
-        ...(d.distance == null ? {} : { place: d.place, distance: d.distance, track: d.track }), // "near me" only
+        ...(d.distance == null ? {} : { place: d.place, distance: d.distance, track: d.track, ...(ev ? { ev: true } : {}) }), // "near me" only
       });
     }
   }
@@ -1327,7 +1327,7 @@ function renderNear(items, nowSec) {
     row.onclick = () => showStop(stop); // all departures of that stop
 
     const mid = el("div");
-    mid.append(el("button", "nr-dir", i.direction), el("div", "nr-stop", i.place.name));
+    mid.append(el("button", "nr-dir", i.direction), el("div", "nr-stop", i.place.name + (i.ev ? " · " + T("Ersatzverkehr") : ""))); // a bus instead of the train
     const walk = el("button", "nr-walk", "🚶 " + distText(i.distance));
     walk.setAttribute("aria-label", T("Fußweg zu {0}", i.place.name) + ", " + distText(i.distance));
     walk.onclick = ev => { ev.stopPropagation(); openWalk(stop); };
