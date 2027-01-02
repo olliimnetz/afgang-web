@@ -70,7 +70,7 @@
   th { white-space: nowrap; text-align: left; font-weight: 500; color: var(--muted); font-size: .78rem; padding: 10px 10px; border-bottom: 1px solid var(--line); }
   td { padding: 11px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
   tr:last-child td { border-bottom: 0; }
-  col.c-line { width: 76px; } col.c-arrow { width: 26px; } col.c-dep { width: 104px; }
+  col.c-line { width: 76px; } col.c-arrow { width: 26px; } col.c-dep { width: 170px; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   th.num { text-align: right; }
 
@@ -85,15 +85,14 @@
   /* station -> direction: long names wrap instead of being cut off */
   .stop { font-size: 1rem; line-height: 1.2; overflow-wrap: anywhere; hyphens: auto; }
   td.arrow { padding-left: 0; padding-right: 0; text-align: center; color: var(--amber); }
-  th small { display: block; font-size: .9em; }
   .time { font-size: 1.15rem; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .time.planned { color: var(--muted); font-weight: 500; }
-  .eta { display: block; color: var(--muted); font-size: .72rem; font-weight: 400; }
-  .delay { display: block; font-size: .72rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  /* under the time: on time or delayed, and the minutes left */
+  .info { font-size: .76rem; color: var(--muted); line-height: 1.25; }
+  .delay { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .eta { white-space: nowrap; }
   .delay.ok { color: var(--green); }
   .delay.late { color: var(--amber); }
   .delay.very { color: var(--red); }
-  .delay.none { color: var(--muted); font-weight: 400; }
   tr.cancelled .time, tr.cancelled .to { text-decoration: line-through; opacity: .55; }
   tr.cancelled .delay { color: var(--red); }
 
@@ -123,10 +122,10 @@
 
   @media (max-width: 520px) {
     body { padding: 8px; }
-    col.c-line { width: 54px; } col.c-arrow { width: 16px; } col.c-dep { width: 66px; }
+    col.c-line { width: 54px; } col.c-arrow { width: 16px; } col.c-dep { width: 126px; }
     .stop { font-size: .88rem; }
     .num { white-space: nowrap; }
-    .delay, .eta { font-size: .68rem; }
+    .info { font-size: .7rem; white-space: normal; }
     th { font-size: .72rem; }
     td, th { padding: 9px 5px; }
     .badge { min-width: 42px; font-size: .82rem; padding: 3px 5px; }
@@ -231,7 +230,7 @@
   .stbar button[aria-pressed="true"] { color: var(--amber); border-color: var(--amber); }
   .laterbar input { background: var(--panel); color: var(--text); border: 1px solid var(--amber); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 1rem; color-scheme: dark; }
   .stale-note { background: var(--panel); border: 1px solid var(--amber); color: var(--amber); border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; font-size: .85rem; }
-  .stale .time, .stale .delay, .stale .nr-big, .stale .nr-sub * { color: var(--muted) !important; }
+  .stale .time, .stale .delay { color: var(--muted) !important; }
   .more { flex-wrap: wrap; }
   /* star in the search list */
   .suggest .star { background: none; border: 0; color: var(--muted); font-size: 1.35rem; line-height: 1; padding: 6px 8px; margin: -6px -8px -6px 0; cursor: pointer; }
@@ -249,11 +248,10 @@
   .nr-walk { background: none; border: 1px solid var(--line); border-radius: 999px; color: var(--text); font: inherit; font-size: .78rem; padding: 4px 9px; margin: 5px 6px 0 0; cursor: pointer; }
   .nr-track { font-size: .78rem; color: var(--text); white-space: nowrap; }
   .nr-time { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .nr-big { font-size: 1.2rem; font-weight: 700; }
-  .nr-sub { font-size: .76rem; color: var(--muted); }
-  .nr-sub .delay { display: inline; font-size: inherit; }
-  .nr.cancelled .nr-dir, .nr.cancelled .nr-sub s { text-decoration: line-through; opacity: .55; }
-  .nr.cancelled .nr-big { color: var(--red); font-size: 1rem; }
+  .nr-time .time { font-size: 1.2rem; font-weight: 700; }
+  .nr-next { font-size: .76rem; color: var(--muted); }
+  .nr.cancelled .nr-dir, .nr.cancelled .time { text-decoration: line-through; opacity: .55; }
+  .nr.cancelled .delay { color: var(--red); }
   /* walking route */
   #w-map { height: 62vh; }
   .w-info { font-size: 1.05rem; font-weight: 600; margin-top: 12px; }
@@ -327,7 +325,7 @@
   .big .setbtn svg, .big .searchbtn svg, .big .locbtn svg { width: 27px; height: 27px; }
   .big .locbtn { right: 42px; }
   .big .filters button, .big .regions button { padding: 8px 13px; font-size: .9rem; }
-  .big .delay, .big .eta, .big .nr-sub, .big .nr-stop, .big .nr-walk, .big .nr-track, .big .hint,
+  .big .info, .big .nr-next, .big .nr-stop, .big .nr-walk, .big .nr-track, .big .hint,
   .big .st-sum, .big .suggest .prods, .big .dir-text small, .big .field > span { font-size: .82rem; }
   .big .st-sum { white-space: normal; }
   .big .suggest li { flex-wrap: wrap; }
@@ -338,27 +336,24 @@
   .big .nr { grid-template-columns: 3.4rem 1fr; gap: 6px 12px; padding: 14px 10px; }
   .big .nr .badge { align-self: start; }
   .big .nr-dir { font-size: 1.1rem; }
-  .big .nr-time { grid-column: 2; text-align: left; white-space: normal; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; }
-  .big .nr-big { font-size: 1.45rem; }
-  .big col.c-line { width: 90px; } .big col.c-arrow { width: 30px; } .big col.c-dep { width: 140px; }
-  /* phones: six columns do not fit, so each departure becomes a small block instead:
-     line and direction, the station, then actual and planned time side by side */
+  .big .nr-time { grid-column: 2; text-align: left; white-space: normal; }
+  .big .nr-time .time { font-size: 1.45rem; }
+  .big col.c-line { width: 90px; } .big col.c-arrow { width: 30px; } .big col.c-dep { width: 220px; }
+  /* phones: five columns do not fit, so each departure becomes a small block instead:
+     line and direction, the station, then the time with "on time" or the delay and the minutes left */
   @media (max-width: 760px) {
     .big #board, .big #board tbody { display: block; }
     .big #board thead, .big #board colgroup, .big #board .arrow { display: none; }
-    .big #board tr { display: grid; grid-template-columns: 3.4rem 1fr 1fr; gap: 4px 12px; padding: 14px 10px; border-bottom: 1px solid var(--line); }
+    .big #board tr { display: grid; grid-template-columns: 3.4rem 1fr; gap: 4px 12px; padding: 14px 10px; border-bottom: 1px solid var(--line); }
     .big #board tr:last-child { border-bottom: 0; }
     .big #board td { display: block; padding: 0; border: 0; min-width: 0; }
     .big #board td.empty, .big #board td.loading { grid-column: 1 / -1; padding: 28px 10px; }
     .big #board td.line { grid-area: 1 / 1 / 3 / 2; }
-    .big #board td.dir { grid-area: 1 / 2 / 2 / 4; font-size: 1.1rem; font-weight: 600; }
+    .big #board td.dir { grid-area: 1 / 2; font-size: 1.1rem; font-weight: 600; }
     .big #board td.dir .to::before { content: "→ " / ""; color: var(--amber); }
-    .big #board td.from { grid-area: 2 / 2 / 3 / 4; font-size: .85rem; color: var(--muted); }
-    .big #board td.num { grid-row: 3; text-align: left; white-space: normal; }
-    .big #board td.actual { grid-column: 2; } .big #board td.plan { grid-column: 3; }
-    .big #board td.num::before { content: attr(data-label); display: block; font-size: .72rem; color: var(--muted); } /* the column title */
-    .big #board .time { font-size: 1.35rem; }
-    .big #board .eta { color: var(--text); }
+    .big #board td.from { grid-area: 2 / 2; font-size: .85rem; color: var(--muted); }
+    .big #board td.num { grid-area: 3 / 2; text-align: left; white-space: normal; }
+    .big #board .time { font-size: 1.45rem; }
   }
 </style>
 <script>
@@ -408,8 +403,8 @@
 
 <div class="near" id="near" hidden></div>
 <table id="board">
-  <colgroup><col class="c-line"><col><col class="c-arrow"><col><col class="c-dep"><col class="c-dep"></colgroup>
-  <thead><tr><th>Linie</th><th>Station</th><th></th><th>Richtung</th><th class="num">Abfahrt <small>tatsächlich</small></th><th class="num">Abfahrt <small>geplant</small></th></tr></thead>
+  <colgroup><col class="c-line"><col><col class="c-arrow"><col><col class="c-dep"></colgroup>
+  <thead><tr><th>Linie</th><th>Station</th><th></th><th>Richtung</th><th class="num">Abfahrt</th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
 
@@ -1236,6 +1231,21 @@ function renderNotices(ws) {
 }
 
 // ---- rendering ----
+// One departure, the same in every view: the time it really leaves (delay included), and below it
+// "on time" or the delay, and the minutes left. Without live data (e.g. S-trains and metro) nobody
+// knows about delays, so it says "planned" instead of "on time".
+function departure(i, nowSec) {
+  const info = el("div", "info");
+  if (i.cancelled) info.append(el("span", "delay", T("entf.")));
+  else {
+    if (i.delay_min === null) info.append(el("span", "", T("geplant")));
+    else info.append(el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
+      i.delay_min === 0 ? T("pünktlich") : (i.delay_min > 0 ? "+" : "−") + Math.abs(i.delay_min) + " min"));
+    const mins = Math.round((i.ts - nowSec) / 60);
+    if (mins <= 180) info.append(" · ", el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
+  }
+  return [el("div", "time", i.cancelled ? i.planned || i.time : i.time), info];
+}
 function render() {
   const nowSec = Date.now() / 1000;
   const items = wanted().flatMap(s => stateOf(s).items)
@@ -1290,7 +1300,7 @@ function render() {
     } else {
       td = el("td", "empty", T("Keine Abfahrten gefunden."));
     }
-    td.colSpan = 6; tr.append(td); rows.append(tr);
+    td.colSpan = 5; tr.append(td); rows.append(tr);
   }
 
   const shownRows = near ? renderNear(items, nowSec) : items.length;
@@ -1314,26 +1324,10 @@ function render() {
     const to = el("td", "stop dir");
     to.append(el("span", "to", i.direction));
 
-    // actual departure (delay included), with the delay below it
-    const actual = el("td", "num actual");
-    actual.dataset.label = T("tatsächlich"); // shown above the time in the large text layout
-    if (i.cancelled) actual.append(el("span", "delay", T("entf.")));
-    else if (i.delay_min === null) actual.append(el("span", "delay none", "–")); // no live data for this trip
-    else actual.append(el("span", "time", i.time),
-      el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
-         i.delay_min === 0 ? T("pünktlich") : (i.delay_min > 0 ? "+" : "−") + Math.abs(i.delay_min) + " min"));
+    const dep = el("td", "num");
+    dep.append(...departure(i, nowSec));
 
-    // planned departure, with the minutes left until the bus or train really leaves below it
-    const mins = Math.round((i.ts - nowSec) / 60);
-    const plan = el("td", "num plan");
-    plan.dataset.label = T("geplant");
-    // no live data ("–" in the actual column, e.g. S-trains and metro): the planned time is the
-    // best one known, so it gets the bright colour; otherwise it stays grey beside the actual one
-    const onlyPlanned = i.delay_min === null && !i.cancelled;
-    plan.append(el("span", onlyPlanned ? "time" : "time planned", i.planned || i.time));
-    if (!i.cancelled && mins <= 180) plan.append(el("span", "eta", mins <= 0 ? T("jetzt") : T("in {0} min", mins)));
-
-    tr.append(td1, from, arrow, to, actual, plan);
+    tr.append(td1, from, arrow, to, dep);
     rows.append(tr);
   });
 
@@ -1387,17 +1381,9 @@ function renderNear(items, nowSec) {
     mid.append(walk);
     if (i.track) mid.append(el("span", "nr-track", T("Gleis {0}", i.track)));
 
-    const mins = Math.max(0, Math.round((i.ts - nowSec) / 60));
-    const time = el("div", "nr-time"), sub = el("div", "nr-sub");
-    time.append(el("div", "nr-big", i.cancelled ? T("entf.") : mins > 180 ? i.time : mins ? mins + " min" : T("jetzt")), sub);
-    if (i.cancelled) sub.append(el("s", "", i.planned || i.time));
-    else if (i.delay_min === null) sub.append(i.time + " " + T("geplant")); // no live data
-    else {
-      if (i.delay_min) sub.append(el("s", "", i.planned), " ");
-      sub.append(i.time + " ", el("span", "delay " + (i.delay_min >= 5 ? "very" : i.delay_min >= 1 ? "late" : "ok"),
-        i.delay_min === 0 ? T("pünktlich") : (i.delay_min > 0 ? "+" : "−") + Math.abs(i.delay_min)));
-    }
-    if (next) time.append(el("div", "nr-sub", T("dann {0}", next.time)));
+    const time = el("div", "nr-time");
+    time.append(...departure(i, nowSec));
+    if (next) time.append(el("div", "nr-next", T("dann {0}", next.time)));
     row.append(badge(i.line, i.product, i.operator), mid, time);
     return row;
   }));
